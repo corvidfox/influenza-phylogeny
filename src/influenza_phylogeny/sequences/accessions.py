@@ -3,30 +3,196 @@
 # Should NOT handle: Tree construction, plotting; FASTA and Alignment separate
 
 # DEPENDENCIES
+import csv
 from pathlib import Path
 from typing import Literal, cast
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 
-from Bio.Align import MultipleSeqAlignment
 from Bio.SeqRecord import SeqRecord
+
+# Standard input schema for influenza strain metadata CSV files.
+# Shared by CSV parsing and template generation.
+ACCESSION_CSV_COLUMNS: tuple[str, ...] = (
+    "name",
+    "taxonomy",
+    "nucleotide",
+    "protein",
+    "vaccine component",
+)
 
 def read_accession_csv(
     path: str | Path,
     sequence_type: Literal["nucleotide", "protein"],
 ) -> tuple[list[str], dict[str, dict[str, str]]]:
-    # Read CSV files with information (original project implementation)
-    # Input: filepath to CSV with strain information, requested sequence type
-    # Output: Ordered list of accessions, metadata dictionary keyed by accession
-    
-    # Content of original CSV files:
-    # NCBI taxonomy identifiers
-    # Nucleotide accessions
-    # Protein accessions
-    # Vaccine-component status
+    """
+    Read influenza strain metadata and extract NCBI accession identifiers.
 
-    # Placeholder
-    raise NotImplementedError
+    Parameters
+    ----------
+    path : str or Path
+        Path to a CSV containing influenza strain metadata.
+    sequence_type : {"nucleotide", "protein"}
+        Determines which accession column to extract.
 
+    Returns
+    -------
+    tuple[list[str], dict[str, dict[str, str]]]
+        A tuple containing:
+
+        - Ordered accession identifiers for the selected sequence type.
+        - Metadata keyed by accession identifier, including strain name,
+          NCBI taxonomy ID, and vaccine-component status.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the specified CSV file does not exist.
+    ValueError
+        If the sequence type is invalid, required columns are missing,
+        column headers are duplicated, rows are malformed, or required
+        metadata values are missing or invalid.
+    TypeError
+        If path is not a valid filesystem path interpretation.
+
+    Notes
+    -----
+    Expected CSV columns:
+        - name
+        - taxonomy
+        - nucleotide
+        - protein
+        - vaccine component
+
+    Column order is unrestricted. Leading and trailing whitespace in
+    column headers is ignored.
+
+    The selected accession column determines which identifiers are
+    returned. Metadata includes the strain name, taxonomy identifier,
+    and vaccine-component status ("TRUE" or "FALSE").
+
+    Accession identifiers are structurally validated using
+    validate_accessions(). No NCBI queries are performed.
+    """
+
+    # Validate sequence type.
+    if sequence_type not in ("nucleotide", "protein"):
+        raise ValueError(
+            "sequence_type must be 'nucleotide' or 'protein'."
+        )
+
+    # Validate file path.
+    csv_path = Path(path)
+
+    if not csv_path.is_file():
+        raise FileNotFoundError(
+            f"Accession CSV file not found: {csv_path}"
+        )
+
+    accessions: list[str] = []
+    metadata: dict[str, dict[str, str]] = {}
+    seen: set[str] = set()
+
+    required_columns = set(ACCESSION_CSV_COLUMNS)
+
+    with csv_path.open(
+        mode="r",
+        encoding="utf-8-sig",
+        newline="",
+    ) as handle:
+
+        reader = csv.DictReader(handle)
+
+        if reader.fieldnames is None:
+            raise ValueError("CSV file is empty or missing a header.")
+
+        # Normalize header whitespace.
+        reader.fieldnames = [
+            column.strip() for column in reader.fieldnames
+        ]
+
+        # Reject duplicate headers to prevent silent column overwrites.
+        if len(reader.fieldnames) != len(set(reader.fieldnames)):
+            raise ValueError(
+                "CSV contains duplicate column headers."
+            )
+
+        missing_columns = required_columns - set(reader.fieldnames)
+
+        if missing_columns:
+            raise ValueError(
+                "CSV is missing required columns: "
+                + ", ".join(sorted(missing_columns))
+            )
+
+        for row_number, row in enumerate(reader, start=2):
+            # Reject malformed rows with too many or too few fields.
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(
+                    f"Malformed CSV row {row_number}: "
+                    "column count does not match the header."
+                )
+
+            # Normalize and validate before using the accession as a dictionary 
+            # key.
+            try:
+                accession = validate_accessions([row[sequence_type]])[0]
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Invalid {sequence_type} accession at CSV row "
+                    f"{row_number}: {exc}"
+                ) from exc
+
+
+            # Reject duplicates before they can overwrite metadata.
+            if accession in seen:
+                raise ValueError(
+                    f"Duplicate {sequence_type} accession "
+                    f"{accession!r} at CSV row {row_number}."
+                )
+            name = (row["name"] or "").strip()
+            taxonomy = (row["taxonomy"] or "").strip()
+            vaccine = (row["vaccine component"] or "").strip().upper()
+
+            # Validate 'name' column content
+            if not name:
+                raise ValueError(
+                    f"Missing strain name at CSV row {row_number}."
+                )
+
+            # Validate 'taxonomy' column content
+            if not taxonomy:
+                raise ValueError(
+                    f"Missing taxonomy ID at CSV row {row_number}."
+                )
+            if not taxonomy.isascii() or not taxonomy.isdecimal():
+                raise ValueError(
+                    f"Invalid taxonomy ID at CSV row {row_number}: "
+                    f"{taxonomy!r}"
+                )
+
+            # Validate 'vaccine' column content
+            if vaccine not in ("TRUE", "FALSE"):
+                raise ValueError(
+                    f"Invalid vaccine-component value at CSV row "
+                    f"{row_number}: {vaccine!r}"
+                )
+
+            seen.add(accession)
+            accessions.append(accession)
+
+            metadata[accession] = {
+                "name": name,
+                "taxonomy_id": taxonomy,
+                "vaccine_component": vaccine,
+            }
+
+    # Reject CSV files containing a header but no data records.
+    if not accessions:
+        raise ValueError(
+            "CSV contains no strain records."
+        )
+
+    return accessions, metadata
 
 def validate_accessions(
     accessions: object,

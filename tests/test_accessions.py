@@ -6,7 +6,19 @@ Tests are organized by function as the module is developed.
 
 import pytest
 
-from influenza_phylogeny.sequences.accessions import validate_accessions
+from pathlib import Path
+from typing import Literal
+
+from influenza_phylogeny.sequences.accessions import (
+    read_accession_csv,
+    validate_accessions,
+)
+
+@pytest.fixture(scope="module")
+def original_csv_dir() -> Path:
+    """Return the directory containing original coursework CSV fixtures."""
+
+    return Path(__file__).resolve().parent / "fixtures"
 
 # ============================================================
 # validate_accessions()
@@ -181,3 +193,589 @@ class TestValidateAccessions:
         result = validate_accessions(("CY123456",))
 
         assert isinstance(result, list)
+
+# ============================================================
+# read_accession_csv()
+# ============================================================
+
+class TestReadAccessionCSV:
+    """Tests for CSV-based accession extraction and metadata validation."""
+
+    # --------------------------------------------------------
+    # Test fixtures
+    # --------------------------------------------------------
+
+    @pytest.fixture
+    def valid_csv(self, tmp_path: Path) -> Path:
+        """Create a valid influenza strain CSV for testing."""
+
+        csv_path = tmp_path / "influenza_strains.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "A/Solomon Islands/3/2006,464623,EU124177.1,ABU50586.1,TRUE\n"
+            "A/Brisbane/59/2007,504904,CY163864.1,AHG96683.1,FALSE\n"
+            "B/Malaysia/2506/2004,464417,CY040449.1,ACR15732.1,TRUE\n",
+            encoding="utf-8",
+        )
+
+        return csv_path
+
+    # --------------------------------------------------------
+    # Valid inputs
+    # --------------------------------------------------------
+
+    def test_reads_nucleotide_accessions(self, valid_csv: Path):
+        """Extract nucleotide accessions in their original order."""
+
+        accessions, metadata = read_accession_csv(
+            valid_csv,
+            sequence_type="nucleotide",
+        )
+
+        assert accessions == [
+            "EU124177.1",
+            "CY163864.1",
+            "CY040449.1",
+        ]
+
+        assert len(metadata) == 3
+
+    def test_reads_protein_accessions(self, valid_csv: Path):
+        """Extract protein accessions in their original order."""
+
+        accessions, metadata = read_accession_csv(
+            valid_csv,
+            sequence_type="protein",
+        )
+
+        assert accessions == [
+            "ABU50586.1",
+            "AHG96683.1",
+            "ACR15732.1",
+        ]
+
+        assert len(metadata) == 3
+
+    def test_preserves_metadata(self, valid_csv: Path):
+        """Preserve strain name, taxonomy ID, and vaccine status."""
+
+        _, metadata = read_accession_csv(
+            valid_csv,
+            sequence_type="nucleotide",
+        )
+
+        assert metadata["EU124177.1"] == {
+            "name": "A/Solomon Islands/3/2006",
+            "taxonomy_id": "464623",
+            "vaccine_component": "TRUE",
+        }
+
+        assert metadata["CY163864.1"]["vaccine_component"] == "FALSE"
+
+    def test_accepts_string_path(self, valid_csv: Path):
+        """Accept string paths as well as Path objects."""
+
+        accessions, _ = read_accession_csv(
+            str(valid_csv),
+            sequence_type="nucleotide",
+        )
+
+        assert len(accessions) == 3
+
+    def test_accepts_reordered_columns(self, tmp_path: Path):
+        """Identify columns by header rather than position."""
+
+        csv_path = tmp_path / "reordered.csv"
+
+        csv_path.write_text(
+            "protein,vaccine component,name,nucleotide,taxonomy\n"
+            "ABU50586.1,TRUE,A/Solomon Islands/3/2006,EU124177.1,464623\n",
+            encoding="utf-8",
+        )
+
+        accessions, metadata = read_accession_csv(
+            csv_path,
+            sequence_type="nucleotide",
+        )
+
+        assert accessions == ["EU124177.1"]
+        assert metadata["EU124177.1"]["taxonomy_id"] == "464623"
+
+    def test_normalizes_header_whitespace(self, tmp_path: Path):
+        """Strip surrounding whitespace from column headers."""
+
+        csv_path = tmp_path / "whitespace_headers.csv"
+
+        csv_path.write_text(
+            " name , taxonomy , nucleotide , protein , vaccine component \n"
+            "Strain A,123,CY123456,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        accessions, _ = read_accession_csv(
+            csv_path,
+            sequence_type="nucleotide",
+        )
+
+        assert accessions == ["CY123456"]
+
+    def test_normalizes_field_values(self, tmp_path: Path):
+        """Normalize accession and metadata whitespace."""
+
+        csv_path = tmp_path / "whitespace_values.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            " Strain A , 123 , CY123456 , AB123456 , true \n",
+            encoding="utf-8",
+        )
+
+        accessions, metadata = read_accession_csv(
+            csv_path,
+            sequence_type="nucleotide",
+        )
+
+        assert accessions == ["CY123456"]
+        assert metadata["CY123456"] == {
+            "name": "Strain A",
+            "taxonomy_id": "123",
+            "vaccine_component": "TRUE",
+        }
+
+    # --------------------------------------------------------
+    # File and input validation
+    # --------------------------------------------------------
+
+    def test_rejects_missing_file(self, tmp_path: Path):
+        """Raise FileNotFoundError when the CSV does not exist."""
+
+        csv_path = tmp_path / "missing.csv"
+
+        with pytest.raises(FileNotFoundError, match="not found"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_invalid_sequence_type(self, valid_csv: Path):
+        """Reject unsupported sequence types."""
+
+        with pytest.raises(ValueError, match="sequence_type"):
+            read_accession_csv(valid_csv, "invalid")  # type: ignore[arg-type]
+
+    def test_rejects_empty_file(self, tmp_path: Path):
+        """Reject a completely empty CSV."""
+
+        csv_path = tmp_path / "empty.csv"
+        csv_path.write_text("", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="empty or missing a header"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_header_only_file(self, tmp_path: Path):
+        """Reject CSV files containing no strain records."""
+
+        csv_path = tmp_path / "header_only.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="no strain records"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_missing_columns(self, tmp_path: Path):
+        """Reject CSV files missing required metadata columns."""
+
+        csv_path = tmp_path / "missing_columns.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein\n"
+            "Strain A,123,CY123456,AB123456\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="missing required columns"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_duplicate_headers(self, tmp_path: Path):
+        """Reject duplicate column names after normalization."""
+
+        csv_path = tmp_path / "duplicate_headers.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide, nucleotide ,protein,vaccine component\n"
+            "Strain A,123,CY123456,CY999999,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="duplicate column headers"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    # --------------------------------------------------------
+    # Malformed records
+    # --------------------------------------------------------
+
+    def test_rejects_too_few_columns(self, tmp_path: Path):
+        """Reject rows containing fewer fields than the header."""
+
+        csv_path = tmp_path / "too_few.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,CY123456\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Malformed CSV row 2"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_too_many_columns(self, tmp_path: Path):
+        """Reject rows containing more fields than the header."""
+
+        csv_path = tmp_path / "too_many.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,CY123456,AB123456,TRUE,EXTRA\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Malformed CSV row 2"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    # --------------------------------------------------------
+    # Accession validation
+    # --------------------------------------------------------
+
+    def test_rejects_missing_accession(self, tmp_path: Path):
+        """Reject rows missing the selected accession type."""
+
+        csv_path = tmp_path / "missing_accession.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Invalid nucleotide accession"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_duplicate_accessions(self, tmp_path: Path):
+        """Reject duplicates before they can overwrite metadata."""
+
+        csv_path = tmp_path / "duplicate_accessions.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,CY123456,AB123456,TRUE\n"
+            "Strain B,456, CY123456 ,DEF456,FALSE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="Duplicate nucleotide accession",
+        ):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_embedded_accession_whitespace(self, tmp_path: Path):
+        """Reject malformed accession strings."""
+
+        csv_path = tmp_path / "invalid_accession.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,CY 123456,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="embedded whitespace"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    # --------------------------------------------------------
+    # Metadata validation
+    # --------------------------------------------------------
+
+    def test_rejects_missing_name(self, tmp_path: Path):
+        """Reject missing strain names."""
+
+        csv_path = tmp_path / "missing_name.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            ",123,CY123456,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Missing strain name"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_missing_taxonomy(self, tmp_path: Path):
+        """Reject missing taxonomy identifiers."""
+
+        csv_path = tmp_path / "missing_taxonomy.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,,CY123456,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Missing taxonomy ID"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_invalid_taxonomy(self, tmp_path: Path):
+        """Reject nonnumeric taxonomy identifiers."""
+
+        csv_path = tmp_path / "invalid_taxonomy.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,ABC123,CY123456,AB123456,TRUE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Invalid taxonomy ID"):
+            read_accession_csv(csv_path, "nucleotide")
+
+    def test_rejects_invalid_vaccine_status(self, tmp_path: Path):
+        """Reject vaccine-component values other than TRUE or FALSE."""
+
+        csv_path = tmp_path / "invalid_vaccine.csv"
+
+        csv_path.write_text(
+            "name,taxonomy,nucleotide,protein,vaccine component\n"
+            "Strain A,123,CY123456,AB123456,MAYBE\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Invalid vaccine-component"):
+            read_accession_csv(csv_path, "nucleotide")
+
+# ============================================================
+# Original coursework CSV regression tests
+# ============================================================
+
+class TestOriginalInfluenzaCSVs:
+    """Regression tests using the original influenza strain datasets."""
+
+    @pytest.mark.parametrize(
+        "filename, sequence_type, expected_first",
+        [
+            (
+                "influenza_strains_07-08_hemagglutinin.csv",
+                "nucleotide",
+                "EU124177.1",
+            ),
+            (
+                "influenza_strains_07-08_hemagglutinin.csv",
+                "protein",
+                "ABU50586.1",
+            ),
+            (
+                "influenza_strains_07-08_neuraminidase.csv",
+                "nucleotide",
+                "EU124136.1",
+            ),
+            (
+                "influenza_strains_07-08_neuraminidase.csv",
+                "protein",
+                "ABU99068.1",
+            ),
+        ],
+    )
+    def test_original_csv_parsing(
+        self,
+        original_csv_dir: Path,
+        filename: str,
+        sequence_type: Literal["nucleotide", "protein"],
+        expected_first: str,
+    ):
+        """Verify accession extraction from original coursework CSVs."""
+
+        csv_path = original_csv_dir / filename
+
+        accessions, metadata = read_accession_csv(
+            csv_path,
+            sequence_type,
+        )
+
+        assert len(accessions) == 7
+        assert len(metadata) == 7
+
+        assert accessions[0] == expected_first
+        assert list(metadata) == accessions
+
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "influenza_strains_07-08_hemagglutinin.csv",
+            "influenza_strains_07-08_neuraminidase.csv",
+        ],
+    )
+    def test_original_vaccine_component_counts(
+        self,
+        original_csv_dir: Path,
+        filename: str,
+    ):
+        """Verify vaccine-component metadata from original datasets."""
+
+        csv_path = original_csv_dir / filename
+
+        _, metadata = read_accession_csv(
+            csv_path,
+            sequence_type="nucleotide",
+        )
+
+        vaccine_count = sum(
+            record["vaccine_component"] == "TRUE"
+            for record in metadata.values()
+        )
+
+        assert vaccine_count == 3
+
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "influenza_strains_07-08_hemagglutinin.csv",
+            "influenza_strains_07-08_neuraminidase.csv",
+        ],
+    )
+    def test_original_strain_names(
+        self,
+        original_csv_dir: Path,
+        filename: str,
+    ):
+        """Verify that strain names are preserved."""
+
+        csv_path = original_csv_dir / filename
+
+        _, metadata = read_accession_csv(
+            csv_path,
+            sequence_type="nucleotide",
+        )
+
+        names = [record["name"] for record in metadata.values()]
+
+        assert "A/Solomon Islands/3/2006" in names
+        assert "A/Brisbane/59/2007" in names
+        assert "B/Malaysia/2506/2004" in names
+
+    def test_same_strains_have_different_gene_accessions(
+        self,
+        original_csv_dir: Path,
+    ):
+        """
+        Verify that HA and NA files retain distinct accession identifiers
+        for corresponding influenza strains.
+        """
+
+        ha_path = (
+            original_csv_dir
+            / "influenza_strains_07-08_hemagglutinin.csv"
+        )
+
+        na_path = (
+            original_csv_dir
+            / "influenza_strains_07-08_neuraminidase.csv"
+        )
+
+        ha_accessions, ha_metadata = read_accession_csv(
+            ha_path,
+            sequence_type="nucleotide",
+        )
+
+        na_accessions, na_metadata = read_accession_csv(
+            na_path,
+            sequence_type="nucleotide",
+        )
+
+        ha_names = {record["name"] for record in ha_metadata.values()}
+        na_names = {record["name"] for record in na_metadata.values()}
+
+        assert ha_names == na_names
+        assert set(ha_accessions).isdisjoint(na_accessions)
+
+    @pytest.mark.parametrize(
+        "filename, sequence_type, expected_accessions",
+        [
+            (
+                "influenza_strains_07-08_hemagglutinin.csv",
+                "nucleotide",
+                [
+                    "EU124177.1",
+                    "CY163864.1",
+                    "KM821341.1",
+                    "KM978061.1",
+                    "EU515992.1",
+                    "EF473448.1",
+                    "CY040449.1",
+                ],
+            ),
+            (
+                "influenza_strains_07-08_hemagglutinin.csv",
+                "protein",
+                [
+                    "ABU50586.1",
+                    "AHG96683.1",
+                    "AIU46082.1",
+                    "AIW60702.1",
+                    "ACA33493.1",
+                    "ABO37784.1",
+                    "ACR15732.1",
+                ],
+            ),
+            (
+                "influenza_strains_07-08_neuraminidase.csv",
+                "nucleotide",
+                [
+                    "EU124136.1",
+                    "CY163866.1",
+                    "CY164114.1",
+                    "KM978075.1",
+                    "EU515938.1",
+                    "EF541478.1",
+                    "EF566434.1",
+                ],
+            ),
+            (
+                "influenza_strains_07-08_neuraminidase.csv",
+                "protein",
+                [
+                    "ABU99068.1",
+                    "AHG96686.1",
+                    "AHG97058.1",
+                    "AIW60716.1",
+                    "ACA33351.1",
+                    "ABP52021.1",
+                    "ABQ10065.1",
+                ],
+            ),
+        ],
+    )
+    def test_preserves_complete_accession_order(
+        self,
+        original_csv_dir: Path,
+        filename: str,
+        sequence_type: Literal["nucleotide", "protein"],
+        expected_accessions: list[str],
+    ):
+        """
+        Verify that all accessions are returned in their original CSV order.
+
+        This protects against unintended sorting, omission, or reordering
+        during input parsing.
+        """
+
+        csv_path = original_csv_dir / filename
+
+        accessions, metadata = read_accession_csv(
+            csv_path,
+            sequence_type,
+        )
+
+        assert accessions == expected_accessions
+
+        # Metadata insertion order should match accession order.
+        assert list(metadata.keys()) == expected_accessions
