@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "influenza-phylogeny"
+version = "0.1.0"
+description = "A Python workflow for influenza sequence alignment and phylogenetic analysis."
+requires-python = ">=3.10"
+dependencies = [
+    "biopython",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
