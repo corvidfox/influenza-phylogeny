@@ -1,12 +1,12 @@
 """
-Unit tests for influenza_phylogeny.sequences.
+Unit tests for influenza_phylogeny.sequences.accessions
 
 Tests are organized by function as the module is developed.
 """
 
 import pytest
 
-from influenza_phylogeny.sequences import validate_accessions
+from influenza_phylogeny.sequences.accessions import validate_accessions
 
 # ============================================================
 # validate_accessions()
