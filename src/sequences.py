@@ -2,6 +2,12 @@
 # RESPONSIBILITIES: Entrez retrieval, sequence validation, FASTA preparation, MUSCLE alignment
 # Should NOT handle: Tree construction, plotting
 
+# DEPENDENCIES
+from pathlib import Path
+from typing import Collection, Literal, Sequence
+from Bio.Align import MultipleSeqAlignment
+from Bio.SeqRecord import SeqRecord
+
 def read_accession_csv(
     path: str | Path,
     sequence_type: Literal["nucleotide", "protein"],
@@ -53,7 +59,6 @@ def fetch_sequences(
     # QUERY NCBI ENTREZ
     # RETRIEVE REQUESTED SEQUENCES
     # PARSE RETURNED RECORDS
-    # DETECT MISSING OR UNSUCCESSFUL RETRIEVALS
     # DETECT MISSING OR UNSUCCESSFUL RETRIEVALS
     # PRESERVE ACCESSION-TO-RECORD RELATIONSHIPS
 
@@ -112,7 +117,6 @@ def validate_sequences(
     # DETECT DUPLICATE RECORD IDENTIFIERS
     # VALIDATE ALLOWABLE SEQUENCE CHARACTERS
     # IDENTIFY UNEXPECTED OR AMBIGUOUS RESIDUES
-    # CONFIRM THAT SUFFICIENT SEQUENCES EXIST FOR INTENDED ANALYSIS (?)
 
     # Placeholder
     raise NotImplementedError
@@ -123,14 +127,14 @@ def align_sequences(
     backend: Literal["pymuscle5", "muscle_cli"] = "pymuscle5", # stretch goal -- allow either, but building for pymuscle5 at first
     muscle_executable: str | Path = "muscle",
 ) -> MultipleSeqAlignment:
-    # Perform MUSCLES alignment
+    # Perform multiple sequence alignment
     # Input: Sequence records, MUSCLE configuration
     # Output: MultipleSeqAlignment
 
     # Wrapper, not a re-implementation!
 
     # PREPARE MUSCLE-COMPATIBLE INPUT
-    # EXECUTE THE EXTERNAL ALIGNER
+    # EXECUTE THE ALIGNMENT
     # DETECT EXECUTION FAILURES
     # PARSE THE RESULTING ALIGNMENT
     # VERIFY THAT THE EXPECTED SEQUENCES ARE REPRESENTED
