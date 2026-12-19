@@ -194,6 +194,65 @@ def read_accession_csv(
 
     return accessions, metadata
 
+def create_accession_template(
+    path: str | Path,
+) -> Path:
+    """
+    Create a header-only CSV template for influenza strain metadata.
+
+    Parameters
+    ----------
+    path : str or Path
+        Destination for the template CSV.
+
+    Returns
+    -------
+    Path
+        Path to the generated CSV template.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the destination directory does not exist.
+    FileExistsError
+        If the destination file already exists.
+    TypeError
+        If path is not a valid filesystem path.
+
+    Notes
+    -----
+    The template uses the column schema defined by ACCESSION_CSV_COLUMNS
+    and expected by read_accession_csv().
+
+    The template contains only column headers and must be populated
+    before it can be used for analysis.
+
+    Existing files are never overwritten.
+    """
+
+    output_path = Path(path)
+
+    if not output_path.parent.is_dir():
+        raise FileNotFoundError(
+            f"Output directory does not exist: {output_path.parent}"
+        )
+
+    if output_path.exists():
+        raise FileExistsError(
+            f"Template destination already exists: {output_path}"
+        )
+
+    with output_path.open(
+        mode="x",
+        encoding="utf-8",
+        newline="",
+    ) as handle:
+
+        writer = csv.writer(handle)
+        writer.writerow(ACCESSION_CSV_COLUMNS)
+
+    return output_path
+
 def validate_accessions(
     accessions: object,
 ) -> list[str]:

@@ -6,10 +6,13 @@ Tests are organized by function as the module is developed.
 
 import pytest
 
+import csv
 from pathlib import Path
 from typing import Literal
 
 from influenza_phylogeny.sequences.accessions import (
+    ACCESSION_CSV_COLUMNS,
+    create_accession_template,
     read_accession_csv,
     validate_accessions,
 )
@@ -779,3 +782,191 @@ class TestOriginalInfluenzaCSVs:
 
         # Metadata insertion order should match accession order.
         assert list(metadata.keys()) == expected_accessions
+
+# ============================================================
+# create_accession_template()
+# ============================================================
+
+class TestCreateAccessionTemplate:
+    """Tests for safe generation of accession CSV templates."""
+
+    # --------------------------------------------------------
+    # Successful template creation
+    # --------------------------------------------------------
+
+    def test_creates_template_file(self, tmp_path: Path):
+        """Create a CSV template at the requested path."""
+
+        output_path = tmp_path / "template.csv"
+
+        result = create_accession_template(output_path)
+
+        assert output_path.is_file()
+        assert result == output_path
+
+    def test_creates_header_only_template(self, tmp_path: Path):
+        """Generate only the required column headers."""
+
+        output_path = tmp_path / "template.csv"
+
+        create_accession_template(output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.reader(handle))
+
+        assert rows == [list(ACCESSION_CSV_COLUMNS)]
+
+    def test_preserves_column_order(self, tmp_path: Path):
+        """Preserve the defined CSV schema order."""
+
+        output_path = tmp_path / "template.csv"
+
+        create_accession_template(output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            reader = csv.reader(handle)
+            headers = next(reader)
+
+        assert headers == [
+            "name",
+            "taxonomy",
+            "nucleotide",
+            "protein",
+            "vaccine component",
+        ]
+
+    def test_accepts_string_path(self, tmp_path: Path):
+        """Accept string paths as well as Path objects."""
+
+        output_path = tmp_path / "template.csv"
+
+        result = create_accession_template(str(output_path))
+
+        assert result == output_path
+        assert output_path.is_file()
+
+    def test_returns_path_object(self, tmp_path: Path):
+        """Return a pathlib.Path instance."""
+
+        output_path = tmp_path / "template.csv"
+
+        result = create_accession_template(output_path)
+
+        assert isinstance(result, Path)
+
+    # --------------------------------------------------------
+    # Filesystem safety
+    # --------------------------------------------------------
+
+    def test_rejects_existing_file(self, tmp_path: Path):
+        """Never overwrite an existing file."""
+
+        output_path = tmp_path / "existing.csv"
+        original_content = "DO NOT OVERWRITE"
+
+        output_path.write_text(
+            original_content,
+            encoding="utf-8",
+        )
+
+        with pytest.raises(FileExistsError):
+            create_accession_template(output_path)
+
+        assert output_path.read_text(encoding="utf-8") == original_content
+
+    def test_rejects_missing_parent_directory(self, tmp_path: Path):
+        """Reject output paths whose parent directory does not exist."""
+
+        output_path = tmp_path / "missing" / "template.csv"
+
+        with pytest.raises(
+            FileNotFoundError,
+            match="Output directory does not exist",
+        ):
+            create_accession_template(output_path)
+
+        assert not output_path.exists()
+
+    def test_does_not_create_parent_directories(self, tmp_path: Path):
+        """Do not silently create missing directories."""
+
+        parent = tmp_path / "new_directory"
+        output_path = parent / "template.csv"
+
+        with pytest.raises(FileNotFoundError):
+            create_accession_template(output_path)
+
+        assert not parent.exists()
+
+    def test_rejects_invalid_path_type(self):
+        """Reject values that cannot represent filesystem paths."""
+
+        with pytest.raises(TypeError):
+            create_accession_template(12345)  # type: ignore[arg-type]
+
+    # --------------------------------------------------------
+    # Compatibility with read_accession_csv()
+    # --------------------------------------------------------
+
+    def test_template_uses_parser_schema(self, tmp_path: Path):
+        """Generate headers recognized by the accession CSV parser."""
+
+        output_path = tmp_path / "template.csv"
+
+        create_accession_template(output_path)
+
+        # A header-only template is structurally valid but contains
+        # no strain records, so the parser should reject it for analysis.
+        with pytest.raises(
+            ValueError,
+            match="CSV contains no strain records",
+        ):
+            read_accession_csv(
+                output_path,
+                sequence_type="nucleotide",
+            )
+
+    def test_populated_template_parses_successfully(self, tmp_path: Path):
+        """Verify that adding valid strain data produces a usable CSV."""
+
+        output_path = tmp_path / "template.csv"
+
+        create_accession_template(output_path)
+
+        with output_path.open(
+            mode="a",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            writer = csv.writer(handle)
+
+            writer.writerow(
+                [
+                    "A/Solomon Islands/3/2006",
+                    "464623",
+                    "EU124177.1",
+                    "ABU50586.1",
+                    "TRUE",
+                ]
+            )
+
+        accessions, metadata = read_accession_csv(
+            output_path,
+            sequence_type="nucleotide",
+        )
+
+        assert accessions == ["EU124177.1"]
+
+        assert metadata["EU124177.1"] == {
+            "name": "A/Solomon Islands/3/2006",
+            "taxonomy_id": "464623",
+            "vaccine_component": "TRUE",
+        }
