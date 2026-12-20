@@ -6,9 +6,9 @@ and preservation of sequence content.
 """
 
 import pytest
-
 import os
 
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +17,11 @@ from Bio.SeqRecord import SeqRecord
 
 from influenza_phylogeny.sequences.fasta import (
     read_fasta,
-    write_fasta
+    write_fasta,
+    _validate_record_structure,
+    _validate_sequence_alphabet,
+    _validate_nucleotide_collection,
+    _normalize_sequence,
 )
 
 @pytest.fixture
@@ -674,3 +678,455 @@ class TestWriteFasta:
         )
 
         assert list(tmp_path.glob(".fasta_*.tmp")) == []
+
+# ============================================================
+# _validate_record_structure()
+# ============================================================
+
+class TestValidateRecordStructure:
+    """Tests for structural integrity of sequence collections."""
+
+    def test_accepts_valid_records(self):
+        """Accept records with unique identifiers and nonempty sequences."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("GGCC"), id="SEQ_B"),
+        ]
+
+        assert _validate_record_structure(records) is None
+
+    def test_accepts_single_record(self):
+        """Structural validation does not enforce phylogenetic sample size."""
+
+        records = [SeqRecord(Seq("ATGC"), id="SEQ_A")]
+
+        assert _validate_record_structure(records) is None
+
+    def test_rejects_empty_collection(self):
+        """Reject collections containing no records."""
+
+        with pytest.raises(ValueError, match="At least one sequence"):
+            _validate_record_structure([])
+
+    def test_rejects_non_seqrecord(self):
+        """Reject objects that are not Biopython SeqRecords."""
+
+        records = [ # pyright: ignore[reportUnknownVariableType]
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            "ATGC",
+        ]
+
+        with pytest.raises(TypeError, match="must be a SeqRecord"):
+            _validate_record_structure(
+                records,  # pyright: ignore[reportUnknownArgumentType]
+            )
+
+    @pytest.mark.parametrize(
+        "invalid_id",
+        [
+            "",
+            " ",
+            "\t\n",
+        ],
+    )
+    def test_rejects_empty_identifiers(self, invalid_id: str):
+        """Reject missing or whitespace-only record identifiers."""
+
+        record = SeqRecord(Seq("ATGC"), id=invalid_id)
+
+        with pytest.raises(ValueError, match="missing or empty identifier"):
+            _validate_record_structure([record])
+
+    @pytest.mark.parametrize(
+        "invalid_id",
+        [
+            " SEQ_A",
+            "SEQ_A ",
+            "SEQ A",
+            "SEQ\tA",
+            "SEQ\nA",
+        ],
+    )
+    def test_rejects_identifier_whitespace(self, invalid_id: str):
+        """Reject whitespace anywhere within a sequence identifier."""
+
+        record = SeqRecord(Seq("ATGC"), id=invalid_id)
+
+        with pytest.raises(ValueError, match="containing whitespace"):
+            _validate_record_structure([record])
+
+    def test_rejects_duplicate_identifiers(self):
+        """Reject duplicate record identifiers."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("GGCC"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="Duplicate sequence identifier"):
+            _validate_record_structure(records)
+
+    def test_rejects_empty_sequence(self):
+        """Reject records with zero sequence residues."""
+
+        record = SeqRecord(Seq(""), id="SEQ_A")
+
+        with pytest.raises(ValueError, match="missing or empty"):
+            _validate_record_structure([record])
+
+    def test_rejects_missing_sequence(self):
+        """Reject records without a sequence object."""
+
+        record = SeqRecord(None, id="SEQ_A")
+
+        with pytest.raises(ValueError, match="missing or empty"):
+            _validate_record_structure([record])
+
+    def test_does_not_modify_records(self):
+        """Structural validation must not modify input records."""
+
+        records = [
+            SeqRecord(Seq("atgc"), id="SEQ_A"),
+            SeqRecord(Seq("ggcc"), id="SEQ_B"),
+        ]
+
+        original = deepcopy(records)
+
+        _validate_record_structure(records)
+
+        assert [record.id for record in records] == [
+            record.id for record in original
+        ]
+
+        assert [str(record.seq) for record in records] == [
+            str(record.seq) for record in original
+        ]
+
+# ============================================================
+# _validate_sequence_alphabet()
+# ============================================================
+
+class TestValidateSequenceAlphabet:
+    """Tests for nucleotide and protein residue alphabets."""
+
+    @pytest.mark.parametrize(
+        "sequence",
+        [
+            "ACGT",
+            "acgt",
+            "AcGt",
+            "ACGTRYSWKMBDHVN",
+            "ACGU",
+            "acgu",
+        ],
+    )
+    def test_accepts_valid_nucleotides(self, sequence: str):
+        """Accept DNA, RNA, and standard IUPAC ambiguity codes."""
+
+        assert _validate_sequence_alphabet(
+            sequence,
+            "nucleotide",
+        ) is None
+
+    @pytest.mark.parametrize(
+        "sequence",
+        [
+            "ACDEFGHIKLMNPQRSTVWY",
+            "acdefghiklmnpqrstvwy",
+            "BJZX",
+            "UO",
+            "MKTIIALSYIFCLVFA",
+        ],
+    )
+    def test_accepts_valid_proteins(self, sequence: str):
+        """Accept standard, ambiguous, and special amino-acid symbols."""
+
+        assert _validate_sequence_alphabet(
+            sequence,
+            "protein",
+        ) is None
+
+    def test_rejects_empty_sequence(self):
+        """Reject empty sequence strings."""
+
+        with pytest.raises(ValueError, match="empty sequence"):
+            _validate_sequence_alphabet("", "nucleotide")
+
+    @pytest.mark.parametrize(
+        "sequence",
+        [
+            "ATGC-",
+            "ATGC123",
+            "ATGC?",
+            "ATGC*",
+            "ATGC XYZ",
+        ],
+    )
+    def test_rejects_invalid_nucleotide_residues(self, sequence: str):
+        """Reject gaps, digits, stops, and other invalid characters."""
+
+        with pytest.raises(ValueError, match="invalid residues"):
+            _validate_sequence_alphabet(sequence, "nucleotide")
+
+    @pytest.mark.parametrize(
+        "sequence",
+        [
+            "MKT-",
+            "MKT*",
+            "MKT123",
+            "MKT?",
+            "MKT ABC",
+        ],
+    )
+    def test_rejects_invalid_protein_residues(self, sequence: str):
+        """Reject invalid protein sequence characters."""
+
+        with pytest.raises(ValueError, match="invalid residues"):
+            _validate_sequence_alphabet(sequence, "protein")
+
+    @pytest.mark.parametrize(
+        "sequence",
+        [
+            "ATGU",
+            "AUGT",
+            "TTUU",
+            "atgu",
+        ],
+    )
+    def test_rejects_mixed_t_and_u(self, sequence: str):
+        """Reject individual nucleotide sequences mixing T and U."""
+
+        with pytest.raises(ValueError, match="both T and U"):
+            _validate_sequence_alphabet(sequence, "nucleotide")
+
+    def test_rejects_invalid_sequence_type(self):
+        """Reject unsupported biological sequence types."""
+
+        with pytest.raises(ValueError, match="sequence_type"):
+            _validate_sequence_alphabet(
+                "ATGC",
+                "invalid",  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_does_not_modify_sequence(self):
+        """Alphabet validation must not normalize the supplied string."""
+
+        sequence = "aTgCn"
+
+        _validate_sequence_alphabet(sequence, "nucleotide")
+
+        assert sequence == "aTgCn"
+
+# ============================================================
+# _validate_nucleotide_collection()
+# ============================================================
+
+class TestValidateNucleotideCollection:
+    """Tests for DNA/RNA representation consistency."""
+
+    def test_accepts_dna_collection(self):
+        """Accept collections containing thymine but no uracil."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("TTAA"), id="SEQ_B"),
+        ]
+
+        assert _validate_nucleotide_collection(records) is None
+
+    def test_accepts_rna_collection(self):
+        """Accept collections containing uracil but no thymine."""
+
+        records = [
+            SeqRecord(Seq("AUGC"), id="SEQ_A"),
+            SeqRecord(Seq("UUAA"), id="SEQ_B"),
+        ]
+
+        assert _validate_nucleotide_collection(records) is None
+
+    def test_accepts_sequences_without_t_or_u(self):
+        """Accept sequences compatible with either DNA or RNA."""
+
+        records = [
+            SeqRecord(Seq("ACGACG"), id="SEQ_A"),
+            SeqRecord(Seq("GGCCAA"), id="SEQ_B"),
+        ]
+
+        assert _validate_nucleotide_collection(records) is None
+
+    def test_accepts_ambiguous_sequence_with_dna(self):
+        """Accept a sequence lacking T/U alongside DNA records."""
+
+        records = [
+            SeqRecord(Seq("ACGACG"), id="SEQ_A"),
+            SeqRecord(Seq("ATGCTT"), id="SEQ_B"),
+        ]
+
+        assert _validate_nucleotide_collection(records) is None
+
+    def test_accepts_ambiguous_sequence_with_rna(self):
+        """Accept a sequence lacking T/U alongside RNA records."""
+
+        records = [
+            SeqRecord(Seq("ACGACG"), id="SEQ_A"),
+            SeqRecord(Seq("AUGCUU"), id="SEQ_B"),
+        ]
+
+        assert _validate_nucleotide_collection(records) is None
+
+    def test_rejects_mixed_dna_rna_collection(self):
+        """Reject collections containing both DNA and RNA representations."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("AUGC"), id="SEQ_B"),
+        ]
+
+        with pytest.raises(ValueError, match="mixes DNA and RNA"):
+            _validate_nucleotide_collection(records)
+
+    def test_rejects_mixed_t_u_within_record(self):
+        """Reject a collection containing an individual mixed T/U record."""
+
+        records = [
+            SeqRecord(Seq("ACGA"), id="SEQ_A"),
+            SeqRecord(Seq("ATGU"), id="SEQ_B"),
+        ]
+
+        with pytest.raises(ValueError, match="both T and U"):
+            _validate_nucleotide_collection(records)
+
+    def test_is_case_insensitive(self):
+        """Detect DNA/RNA mixing regardless of capitalization."""
+
+        records = [
+            SeqRecord(Seq("atgc"), id="SEQ_A"),
+            SeqRecord(Seq("augc"), id="SEQ_B"),
+        ]
+
+        with pytest.raises(ValueError, match="mixes DNA and RNA"):
+            _validate_nucleotide_collection(records)
+
+    def test_does_not_modify_records(self):
+        """Collection validation must preserve original sequences."""
+
+        records = [
+            SeqRecord(Seq("atgc"), id="SEQ_A"),
+            SeqRecord(Seq("ggcc"), id="SEQ_B"),
+        ]
+
+        original = [str(record.seq) for record in records]
+
+        _validate_nucleotide_collection(records)
+
+        assert [str(record.seq) for record in records] == original
+
+# ============================================================
+# _normalize_sequence()
+# ============================================================
+
+class TestNormalizeSequence:
+    """Tests for non-mutating sequence capitalization."""
+
+    def test_converts_lowercase_to_uppercase(self):
+        """Normalize lowercase residues."""
+
+        record = SeqRecord(Seq("atgcnn"), id="SEQ_A")
+
+        result = _normalize_sequence(record)
+
+        assert str(result.seq) == "ATGCNN"
+
+    def test_converts_mixed_case_to_uppercase(self):
+        """Normalize mixed-case residues."""
+
+        record = SeqRecord(Seq("aTgCnN"), id="SEQ_A")
+
+        result = _normalize_sequence(record)
+
+        assert str(result.seq) == "ATGCNN"
+
+    def test_preserves_uppercase_sequence(self):
+        """Leave already-uppercase sequence content unchanged."""
+
+        record = SeqRecord(Seq("ATGCNN"), id="SEQ_A")
+
+        result = _normalize_sequence(record)
+
+        assert str(result.seq) == "ATGCNN"
+
+    def test_preserves_identifier_and_description(self):
+        """Preserve identifying information."""
+
+        record = SeqRecord(
+            Seq("atgc"),
+            id="SEQ_A",
+            name="Influenza_HA",
+            description="Synthetic influenza sequence",
+        )
+
+        result = _normalize_sequence(record)
+
+        assert result.id == record.id
+        assert result.name == record.name
+        assert result.description == record.description
+
+    def test_does_not_modify_original(self):
+        """Normalization must not mutate the caller's SeqRecord."""
+
+        record = SeqRecord(Seq("atgc"), id="SEQ_A")
+
+        result = _normalize_sequence(record)
+
+        assert str(record.seq) == "atgc"
+        assert str(result.seq) == "ATGC"
+        assert result is not record
+
+    def test_preserves_annotations(self):
+        """Preserve general sequence annotations."""
+
+        record = SeqRecord(
+            Seq("atgc"),
+            id="SEQ_A",
+            annotations={"organism": "Influenza A virus"},
+        )
+
+        result = _normalize_sequence(record)
+
+        assert result.annotations == record.annotations
+        assert result.annotations is not record.annotations
+
+    def test_preserves_database_cross_references(self):
+        """Preserve database cross-references."""
+
+        record = SeqRecord(
+            Seq("atgc"),
+            id="SEQ_A",
+            dbxrefs=["GenBank:ABC123"],
+        )
+
+        result = _normalize_sequence(record)
+
+        assert result.dbxrefs == record.dbxrefs
+        assert result.dbxrefs is not record.dbxrefs
+
+    def test_preserves_letter_annotations(self):
+        """Preserve per-residue annotations during normalization."""
+
+        record = SeqRecord(Seq("atgc"), id="SEQ_A")
+
+        record.letter_annotations["quality"] = [30, 31, 32, 33]
+
+        result = _normalize_sequence(record)
+
+        assert result.letter_annotations["quality"] == [30, 31, 32, 33]
+        assert result.letter_annotations is not record.letter_annotations
+
+    def test_rejects_missing_sequence(self):
+        """Reject records without sequence content."""
+
+        record = SeqRecord(None, id="SEQ_A")
+
+        with pytest.raises(ValueError, match="without sequence content"):
+            _normalize_sequence(record)
