@@ -5,14 +5,37 @@ Tests cover FASTA parsing, file validation, record ordering,
 and preservation of sequence content.
 """
 
-from pathlib import Path
-
 import pytest
 
+import os
+
+from pathlib import Path
+from unittest.mock import patch
+
+from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from influenza_phylogeny.sequences.fasta import read_fasta
+from influenza_phylogeny.sequences.fasta import (
+    read_fasta,
+    write_fasta
+)
 
+@pytest.fixture
+def sample_fasta_records() -> list[SeqRecord]:
+    """Create synthetic nucleotide records for FASTA writing tests."""
+
+    return [
+        SeqRecord(
+            Seq("ATGCGTACGTAG"),
+            id="SEQ_A",
+            description="First synthetic sequence",
+        ),
+        SeqRecord(
+            Seq("GGGAAATTTCCC"),
+            id="SEQ_B",
+            description="Second synthetic sequence",
+        ),
+    ]
 
 # ============================================================
 # read_fasta()
@@ -300,3 +323,354 @@ class TestReadFasta:
         read_fasta(path)
 
         assert path.read_text(encoding="utf-8") == original
+
+# ============================================================
+# write_fasta()
+# ============================================================
+
+class TestWriteFasta:
+    """Tests for safe FASTA serialization and file publication."""
+
+    # --------------------------------------------------------
+    # Successful writes
+    # --------------------------------------------------------
+
+    def test_writes_single_record(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Write a single SeqRecord to FASTA."""
+
+        output_path = tmp_path / "single.fasta"
+
+        result = write_fasta(
+            [sample_fasta_records[0]],
+            output_path,
+        )
+
+        assert result == output_path
+        assert output_path.is_file()
+
+        records = read_fasta(output_path)
+
+        assert len(records) == 1
+        assert records[0].id == "SEQ_A"
+        assert str(records[0].seq) == "ATGCGTACGTAG"
+
+    def test_writes_multiple_records(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Write multiple FASTA records in their original order."""
+
+        output_path = tmp_path / "multiple.fasta"
+
+        write_fasta(sample_fasta_records, output_path)
+
+        records = read_fasta(output_path)
+
+        assert [record.id for record in records] == [
+            "SEQ_A",
+            "SEQ_B",
+        ]
+
+        assert [str(record.seq) for record in records] == [
+            "ATGCGTACGTAG",
+            "GGGAAATTTCCC",
+        ]
+
+    def test_preserves_descriptions(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Preserve FASTA-compatible sequence descriptions."""
+
+        output_path = tmp_path / "descriptions.fasta"
+
+        write_fasta(sample_fasta_records, output_path)
+
+        records = read_fasta(output_path)
+
+        assert "First synthetic sequence" in records[0].description
+        assert "Second synthetic sequence" in records[1].description
+
+    def test_accepts_string_path(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Accept string destinations as well as Path objects."""
+
+        output_path = tmp_path / "string_path.fasta"
+
+        result = write_fasta(
+            sample_fasta_records,
+            str(output_path),
+        )
+
+        assert result == output_path
+        assert output_path.is_file()
+
+    def test_preserves_input_records(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Writing must not modify the supplied SeqRecord objects."""
+
+        original_ids = [record.id for record in sample_fasta_records]
+        original_sequences = [
+            str(record.seq) for record in sample_fasta_records
+        ]
+
+        write_fasta(
+            sample_fasta_records,
+            tmp_path / "unchanged.fasta",
+        )
+
+        assert [record.id for record in sample_fasta_records] == original_ids
+        assert [
+            str(record.seq) for record in sample_fasta_records
+        ] == original_sequences
+
+    # --------------------------------------------------------
+    # Input and filesystem validation
+    # --------------------------------------------------------
+
+    def test_rejects_empty_collection(self, tmp_path: Path):
+        """Reject empty sequence collections."""
+
+        with pytest.raises(ValueError, match="empty collection"):
+            write_fasta([], tmp_path / "empty.fasta")
+
+    def test_rejects_missing_parent_directory(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Do not automatically create missing parent directories."""
+
+        output_path = tmp_path / "missing" / "output.fasta"
+
+        with pytest.raises(FileNotFoundError, match="Output directory"):
+            write_fasta(sample_fasta_records, output_path)
+
+        assert not output_path.parent.exists()
+
+    def test_rejects_existing_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Protect existing FASTA files unless overwrite=True."""
+
+        output_path = tmp_path / "existing.fasta"
+
+        output_path.write_text(
+            ">ORIGINAL\nAAAA\n",
+            encoding="utf-8",
+        )
+
+        original = output_path.read_bytes()
+
+        with pytest.raises(FileExistsError):
+            write_fasta(sample_fasta_records, output_path)
+
+        assert output_path.read_bytes() == original
+
+    def test_overwrite_replaces_existing_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Replace existing FASTA files when explicitly requested."""
+
+        output_path = tmp_path / "existing.fasta"
+
+        output_path.write_text(
+            ">ORIGINAL\nAAAA\n",
+            encoding="utf-8",
+        )
+
+        write_fasta(
+            sample_fasta_records,
+            output_path,
+            overwrite=True,
+        )
+
+        records = read_fasta(output_path)
+
+        assert [record.id for record in records] == [
+            "SEQ_A",
+            "SEQ_B",
+        ]
+
+    # --------------------------------------------------------
+    # Failure recovery
+    # --------------------------------------------------------
+
+    def test_failed_serialization_preserves_existing_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """A failed write must not damage an existing FASTA file."""
+
+        output_path = tmp_path / "existing.fasta"
+
+        output_path.write_text(
+            ">ORIGINAL\nAAAA\n",
+            encoding="utf-8",
+        )
+
+        original = output_path.read_bytes()
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.SeqIO.write",
+            side_effect=OSError("Simulated serialization failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated serialization failure"):
+                write_fasta(
+                    sample_fasta_records,
+                    output_path,
+                    overwrite=True,
+                )
+
+        assert output_path.read_bytes() == original
+
+    def test_failed_serialization_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Remove temporary files after a serialization failure."""
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.SeqIO.write",
+            side_effect=OSError("Simulated write failure"),
+        ):
+            with pytest.raises(OSError):
+                write_fasta(
+                    sample_fasta_records,
+                    tmp_path / "output.fasta",
+                )
+
+        assert list(tmp_path.glob(".fasta_*.tmp")) == []
+
+    def test_incomplete_write_is_rejected(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Reject writes reporting fewer records than expected."""
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.SeqIO.write",
+            return_value=1,
+        ):
+            with pytest.raises(OSError, match="FASTA write incomplete"):
+                write_fasta(
+                    sample_fasta_records,
+                    tmp_path / "incomplete.fasta",
+                )
+
+        assert not (tmp_path / "incomplete.fasta").exists()
+        assert list(tmp_path.glob(".fasta_*.tmp")) == []
+
+    def test_failed_replacement_preserves_existing_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """A failed atomic replacement must preserve the old file."""
+
+        output_path = tmp_path / "existing.fasta"
+
+        output_path.write_text(
+            ">ORIGINAL\nAAAA\n",
+            encoding="utf-8",
+        )
+
+        original = output_path.read_bytes()
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.os.replace",
+            side_effect=OSError("Simulated replacement failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated replacement failure"):
+                write_fasta(
+                    sample_fasta_records,
+                    output_path,
+                    overwrite=True,
+                )
+
+        assert output_path.read_bytes() == original
+
+    def test_failed_publication_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Remove temporary files if publishing the output fails."""
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.os.link",
+            side_effect=OSError("Simulated publication failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated publication failure"):
+                write_fasta(
+                    sample_fasta_records,
+                    tmp_path / "output.fasta",
+                )
+
+        assert list(tmp_path.glob(".fasta_*.tmp")) == []
+
+    def test_concurrent_file_creation_does_not_overwrite(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Protect a destination created after the initial existence check."""
+
+        output_path = tmp_path / "concurrent.fasta"
+
+        original_link = os.link
+
+        def simulate_concurrent_creation(
+            source: str | os.PathLike[str],
+            target: str | os.PathLike[str],
+        ) -> None:
+            output_path.write_text(
+                ">OTHER_PROCESS\nCCCC\n",
+                encoding="utf-8",
+            )
+
+            original_link(source, target)
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.os.link",
+            side_effect=simulate_concurrent_creation,
+        ):
+            with pytest.raises(FileExistsError):
+                write_fasta(sample_fasta_records, output_path)
+
+        assert output_path.read_text(encoding="utf-8") == (
+            ">OTHER_PROCESS\nCCCC\n"
+        )
+
+    def test_successful_write_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_fasta_records: list[SeqRecord],
+    ):
+        """Successful writes must leave no temporary files behind."""
+
+        write_fasta(
+            sample_fasta_records,
+            tmp_path / "output.fasta",
+        )
+
+        assert list(tmp_path.glob(".fasta_*.tmp")) == []

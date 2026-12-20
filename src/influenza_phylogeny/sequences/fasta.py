@@ -7,6 +7,9 @@ Provides utilities for reading, writing, and validating nucleotide
 and protein sequences independently of their original data source.
 """
 
+import os
+import tempfile
+
 from collections.abc import Sequence, Iterator
 from pathlib import Path
 from typing import Literal, cast
@@ -136,20 +139,122 @@ def write_fasta(
     path: str | Path,
     overwrite: bool = False,
 ) -> Path:
-    # Save sequences in FASTA format
-    # Input: Sequence records, output path
-    # Output: Path to written FASTA file
+    """
+    Write biological sequence records to a FASTA file.
 
-    # Make directory creation an explicit policy rather than creating something
-    # abritrary
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Ordered collection of Biopython sequence records.
+    path : str or Path
+        Destination FASTA file path.
+    overwrite : bool, default False
+        Whether an existing destination file may be replaced.
 
-    # WRITE RECORDS IN FASTA FORMAT
-    # PRESERVE SEQUENCE IDENTIFIERS
-    # CREATE OUTPUT FILE
-    # RETURN THE PATH OF THE OUTPUT FILE
+    Returns
+    -------
+    Path
+        Path to the written FASTA file.
 
-    # Placeholder
-    raise NotImplementedError
+    Raises
+    ------
+    ValueError
+        If the sequence collection is empty.
+    FileNotFoundError
+        If the destination directory does not exist.
+    FileExistsError
+        If the destination already exists and overwrite is False.
+    OSError
+        If the file cannot be written or published.
+
+    Notes
+    -----
+    Records are written in their original order without modifying
+    identifiers or biological sequence contents.
+
+    Biological sequence validation is the caller's responsibility.
+
+    Output is first serialized to a temporary file in the destination
+    directory, then published using filesystem operations that protect
+    against partially written output files.
+
+    Existing files are never overwritten unless overwrite=True.
+    """
+
+    # --------------------------------------------------------
+    # Validate inputs
+    # --------------------------------------------------------
+
+    if not sequences:
+        raise ValueError(
+            "Cannot write an empty collection of sequences."
+        )
+
+    output_path = Path(path)
+
+    if not output_path.parent.is_dir():
+        raise FileNotFoundError(
+            f"Output directory does not exist: {output_path.parent}"
+        )
+
+    if output_path.exists() and not overwrite:
+        raise FileExistsError(
+            f"FASTA destination already exists: {output_path}"
+        )
+
+    # --------------------------------------------------------
+    # Write temporary FASTA file
+    # --------------------------------------------------------
+
+    temporary_path: Path | None = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="",
+            suffix=".tmp",
+            prefix=".fasta_",
+            dir=output_path.parent,
+            delete=False,
+        ) as handle:
+
+            temporary_path = Path(handle.name)
+
+            written_count: int = SeqIO.write( # pyright: ignore[reportUnknownMemberType]
+                sequences,
+                handle,
+                "fasta",
+            )
+
+            if written_count != len(sequences):
+                raise OSError(
+                    f"FASTA write incomplete: expected {len(sequences)} records, "
+                    f"wrote {written_count}."
+                )
+
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        # ----------------------------------------------------
+        # Publish completed FASTA file
+        # ----------------------------------------------------
+
+        if overwrite:
+            # Atomically replace the destination after successful writing.
+            os.replace(temporary_path, output_path)
+
+        else:
+            # Create the destination only if it does not already exist.
+            # Prevents overwriting files created by another process.
+            os.link(temporary_path, output_path)
+
+    finally:
+        # Remove temporary files after success or failure.
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    return output_path
 
 def validate_sequences(
     sequences: Sequence[SeqRecord],
