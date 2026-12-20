@@ -359,7 +359,61 @@ def _validate_sequence_alphabet(
     sequence: str,
     sequence_type: Literal["nucleotide", "protein"],
 ) -> None:
-    """Validate residue characters against the selected biological alphabet."""
+    """
+    Validate biological sequence characters against an allowed alphabet.
+
+    Parameters
+    ----------
+    sequence : str
+        Biological sequence represented as a string.
+    sequence_type : {"nucleotide", "protein"}
+        Expected biological sequence type.
+
+    Raises
+    ------
+    ValueError
+        If the sequence type is unsupported, the sequence is empty,
+        contains invalid residues, or mixes T and U in nucleotide data.
+
+    Notes
+    -----
+    Validation is case-insensitive but does not modify the sequence.
+
+    Standard IUPAC ambiguity codes are permitted.
+
+    Alignment gaps and stop symbols are not permitted in unaligned
+    sequence inputs.
+    """
+
+    if sequence_type == "nucleotide":
+        allowed = NUCLEOTIDE_ALPHABET
+
+    elif sequence_type == "protein":
+        allowed = PROTEIN_ALPHABET
+
+    else:
+        raise ValueError(
+            "sequence_type must be 'nucleotide' or 'protein'."
+        )
+
+    if not sequence:
+        raise ValueError("Cannot validate an empty sequence.")
+
+    normalized = sequence.upper()
+
+    invalid = set(normalized) - allowed
+
+    if invalid:
+        raise ValueError(
+            "Sequence contains invalid residues: "
+            + ", ".join(sorted(repr(char) for char in invalid))
+        )
+
+    if sequence_type == "nucleotide":
+        if "T" in normalized and "U" in normalized:
+            raise ValueError(
+                "Nucleotide sequence contains both T and U residues."
+            )
 
 def _validate_nucleotide_collection(
     sequences: Sequence[SeqRecord],
