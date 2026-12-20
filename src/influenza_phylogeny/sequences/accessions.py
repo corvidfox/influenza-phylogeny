@@ -5,7 +5,7 @@
 # DEPENDENCIES
 import csv
 from pathlib import Path
-from typing import Literal, cast
+from typing import Final, Literal, cast
 from collections.abc import Sequence
 
 from Bio.SeqRecord import SeqRecord
@@ -19,6 +19,12 @@ ACCESSION_CSV_COLUMNS: tuple[str, ...] = (
     "protein",
     "vaccine component",
 )
+
+# Map biological sequence types to NCBI Entrez databases.
+NCBI_DBS: Final[dict[str, str]] = {
+    "nucleotide": "nuccore",
+    "protein": "protein",
+}
 
 def read_accession_csv(
     path: str | Path,
@@ -333,25 +339,27 @@ def validate_accessions(
 
     return validated
 
-
 def fetch_sequences(
-        accessions: Sequence[str],
-        email: str,
-        sequence_type: Literal["nucleotide", "protein"] = "nucleotide",
-#        database: str = "nuccore", # user-friendliness, don't rely on NCBI DB names
-    ) -> list[SeqRecord]:
-    # Retrieve NCBI records via ENTREZ API
-    # Input: accessions, in ENTREZ configuration (?) -- or do this separately?
-    # Output: list[SeqRecord]
-
-    # Works with both nucleotide and protein sequences
-    # consider an optional batching parameter later
-    
-    # QUERY NCBI ENTREZ
-    # RETRIEVE REQUESTED SEQUENCES
-    # PARSE RETURNED RECORDS
-    # DETECT MISSING OR UNSUCCESSFUL RETRIEVALS
-    # PRESERVE ACCESSION-TO-RECORD RELATIONSHIPS
-
+    accessions: Sequence[str],
+    email: str,
+    sequence_type: Literal["nucleotide", "protein"] = "nucleotide",
+    batch_size: int = 100,
+    cache_dir: str | Path | None = None,
+    api_key: str | None = None,
+    force_refresh: bool = False,
+) -> list```
+    # batch_size - how many accessions per call
+    # cache_dir - enables persistent sequence caching (good for big loads)
+    # api_key - allows users with an API key to enter that
+    # force_refresh - ignore cached sequences and retrieve fresh copies
+    #  
     # Placeholder
+    raise NotImplementedError
+
+def _fetch_batch(
+    accessions: Sequence[str],
+    email: str,
+    database: str,
+    api_key: str | None,
+) -> list"""Retrieve and validate one batch of NCBI sequences."""
     raise NotImplementedError
