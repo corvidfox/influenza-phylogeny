@@ -66,7 +66,7 @@ def _cache_path(
     )
 
 
-def _save_cached_sequence(
+def _save_cached_sequence( # pyright: ignore[reportUnusedFunction]
     record: SeqRecord,
     accession: str,
     sequence_type: SequenceType,
@@ -177,7 +177,7 @@ def _save_cached_sequence(
 
             temporary_path = Path(handle.name)
 
-            SeqIO.write( # type: ignore (Pylance)
+            SeqIO.write( # pyright: ignore[reportUnknownMemberType]
                 record,
                 handle,
                 "fasta",
@@ -207,7 +207,7 @@ def _save_cached_sequence(
     return cache_path
 
 
-def _load_cached_sequence(
+def _load_cached_sequence( # pyright: ignore[reportUnusedFunction]
     accession: str,
     sequence_type: SequenceType,
     cache_dir: str | Path,
@@ -286,7 +286,7 @@ def _load_cached_sequence(
             encoding="utf-8",
         ) as handle:
             records: list[SeqRecord] = list(
-                cast(Iterator[SeqRecord], SeqIO.parse(handle, "fasta")) # type: ignore (Pylance)
+                cast(Iterator[SeqRecord], SeqIO.parse(handle, "fasta"))  # pyright: ignore[reportUnknownMemberType]
             )
 
     except (ValueError, UnicodeError) as exc:
