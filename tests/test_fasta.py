@@ -252,6 +252,7 @@ class TestReadFasta:
 
         assert len(records) == 1
         assert records[0].id == "SEQ_A"
+        assert records[0].seq is not None
         assert len(records[0].seq) == 0
 
     def test_does_not_validate_biological_alphabet(self, tmp_path: Path):
