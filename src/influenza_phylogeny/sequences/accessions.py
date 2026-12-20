@@ -1,8 +1,19 @@
-# sequences/accessions.py
-# RESPONSIBILITIES: Entrez retrieval, sequence validation
-# Should NOT handle: Tree construction, plotting; FASTA and Alignment separate
+"""
+/sequences/accessions.py
 
-# DEPENDENCIES
+Accession metadata parsing and NCBI Entrez sequence retrieval.
+
+Provides:
+- CSV-based accession and strain metadata parsing.
+- Input template generation.
+- Accession normalization and validation.
+- Batched nucleotide and protein sequence retrieval.
+- Optional persistent caching and interrupted-run recovery.
+
+Biological sequence validation, FASTA utilities, alignment,
+and phylogenetic reconstruction are handled by separate modules.
+"""
+
 import csv
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -10,7 +21,7 @@ from collections.abc import Sequence, Iterator
 
 from Bio import Entrez, SeqIO
 from Bio.SeqRecord import SeqRecord
-from .cache import _load_cached_sequence, _save_cached_sequence # type: ignore (Pylance)
+from .cache import _load_cached_sequence, _save_cached_sequence  # pyright: ignore[reportPrivateUsage]
 
 # Standard input schema for influenza strain metadata CSV files.
 # Shared by CSV parsing and template generation.
@@ -262,7 +273,7 @@ def create_accession_template(
     return output_path
 
 def validate_accessions(
-    accessions: object,
+    accessions: Sequence[str],
 ) -> list[str]:
     """
     Validate and normalize a collection of NCBI accession identifiers.
@@ -295,7 +306,7 @@ def validate_accessions(
     # Reject strings as the outer container.
     if isinstance(accessions, (str, bytes)) or not isinstance(
         accessions, Sequence
-    ):
+    ): # pyright: ignore[reportUnnecessaryIsInstance]
         raise TypeError(
             "accessions must be an ordered sequence of strings, "
             "such as a list or tuple."
@@ -350,13 +361,223 @@ def fetch_sequences(
     api_key: str | None = None,
     force_refresh: bool = False,
 ) -> list[SeqRecord]:
-    # batch_size - how many accessions per call
-    # cache_dir - enables persistent sequence caching (good for big loads)
-    # api_key - allows users with an API key to enter that
-    # force_refresh - ignore cached sequences and retrieve fresh copies
-    #  
-    # Placeholder
-    raise NotImplementedError
+    """
+    Retrieve biological sequences from NCBI Entrez with optional caching.
+
+    Parameters
+    ----------
+    accessions : Sequence[str]
+        Ordered collection of NCBI accession identifiers.
+    email : str
+        Contact email address required for Entrez requests.
+    sequence_type : {"nucleotide", "protein"}, default "nucleotide"
+        Biological sequence type to retrieve.
+    batch_size : int, default 100
+        Maximum number of accessions requested per Entrez call.
+    cache_dir : str, Path, or None, default None
+        Root directory for persistent FASTA caching. If None, caching
+        is disabled.
+    api_key : str or None, default None
+        Optional NCBI API key.
+    force_refresh : bool, default False
+        If True, retrieve sequences from NCBI even when cached copies
+        exist. Successfully retrieved records replace cached entries.
+
+    Returns
+    -------
+    list[SeqRecord]
+        Retrieved sequences in the original requested accession order.
+
+    Raises
+    ------
+    TypeError
+        If email, batch_size, api_key, or force_refresh has an invalid type.
+    ValueError
+        If accessions, email, sequence_type, batch_size, or api_key
+        are invalid, or retrieval returns incomplete or invalid data.
+    RuntimeError
+        If an Entrez request or FASTA parsing fails.
+    OSError
+        If cache files cannot be read or written.
+
+    Notes
+    -----
+    Accession identifiers are normalized and validated before retrieval.
+
+    When caching is enabled, existing records are reused unless
+    force_refresh=True. Successfully retrieved records are persisted
+    after each batch, allowing interrupted retrievals to resume.
+
+    Biopython manages Entrez request throttling and retry behavior.
+
+    Versioned accession identifiers are recommended. Returned identifiers
+    must exactly match requested identifiers.
+
+    A failed forced refresh may leave a mixture of older and newly
+    refreshed cache entries. Rerunning without force_refresh reuses
+    available cached records.
+
+    If another process creates a valid cache entry during retrieval,
+    that entry is reused rather than overwritten.
+    """
+
+    # --------------------------------------------------------
+    # Validate inputs
+    # --------------------------------------------------------
+
+    validated_accessions = validate_accessions(accessions)
+
+    # Defensive runtime validation is intentional.
+    # Type annotations are not enforced by Python at runtime.
+    if not isinstance(email, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError("email must be a string.")
+
+    email = email.strip()
+
+    if not email:
+        raise ValueError(
+            "An email address is required for Entrez requests."
+        )
+
+    if sequence_type not in NCBI_DBS:
+        raise ValueError(
+            "sequence_type must be 'nucleotide' or 'protein'."
+        )
+
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError("batch_size must be an integer.")
+
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+
+    if not isinstance(force_refresh, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError("force_refresh must be a Boolean value.")
+
+    if api_key is not None:
+        if not isinstance(api_key, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("api_key must be a string or None.")
+
+        api_key = api_key.strip()
+
+        if not api_key:
+            raise ValueError("api_key cannot be blank.")
+
+    database = NCBI_DBS[sequence_type]
+
+    # --------------------------------------------------------
+    # Initialize cache and retrieval collections
+    # --------------------------------------------------------
+
+    cache_root = Path(cache_dir) if cache_dir is not None else None
+
+    retrieved_records: dict[str, SeqRecord] = {}
+    missing_accessions: list[str] = []
+
+    # --------------------------------------------------------
+    # Identify cached and uncached sequences
+    # --------------------------------------------------------
+
+    for accession in validated_accessions:
+
+        if cache_root is not None and not force_refresh:
+
+            cached_record = _load_cached_sequence(
+                accession=accession,
+                sequence_type=sequence_type,
+                cache_dir=cache_root,
+            )
+
+            if cached_record is not None:
+                retrieved_records[accession] = cached_record
+                continue
+
+        missing_accessions.append(accession)
+
+    # --------------------------------------------------------
+    # Retrieve missing sequences in batches
+    # --------------------------------------------------------
+
+    for start in range(0, len(missing_accessions), batch_size):
+
+        batch = missing_accessions[start:start + batch_size]
+        batch_number = start // batch_size + 1
+
+        try:
+            batch_records = _fetch_batch(
+                accessions=batch,
+                email=email,
+                database=database,
+                api_key=api_key,
+            )
+
+        except (ValueError, RuntimeError) as exc:
+            raise type(exc)(
+                f"Retrieval failed for batch {batch_number}: {exc}"
+            ) from exc
+
+        # ----------------------------------------------------
+        # Persist successfully retrieved records
+        # ----------------------------------------------------
+
+        for record in batch_records:
+
+            # Capture and validate the identifier before using it.
+            accession = record.id
+
+            if accession is None:
+                raise ValueError(
+                    f"Batch {batch_number} returned a record "
+                    "without an accession identifier."
+                )
+
+            if cache_root is not None:
+
+                try:
+                    _save_cached_sequence(
+                        record=record,
+                        accession=accession,
+                        sequence_type=sequence_type,
+                        cache_dir=cache_root,
+                        overwrite=force_refresh,
+                    )
+
+                except FileExistsError:
+                    # Another process may have cached this accession
+                    # while the current batch was being retrieved.
+                    if force_refresh:
+                        raise
+
+                    cached_record = _load_cached_sequence(
+                        accession=accession,
+                        sequence_type=sequence_type,
+                        cache_dir=cache_root,
+                    )
+
+                    if cached_record is None:
+                        raise RuntimeError(
+                            f"Cache entry for {accession!r} disappeared "
+                            "during concurrent retrieval."
+                        )
+
+                    # Prefer the existing valid cache entry.
+                    record = cached_record
+
+                except OSError as exc:
+                    raise OSError(
+                        f"Failed to cache accession {accession!r} "
+                        f"from batch {batch_number}: {exc}"
+                    ) from exc
+
+            retrieved_records[accession] = record
+
+    # --------------------------------------------------------
+    # Restore original requested accession order
+    # --------------------------------------------------------
+
+    return [
+        retrieved_records[accession]
+        for accession in validated_accessions
+    ]
 
 def _fetch_batch(
     accessions: Sequence[str],
@@ -427,11 +648,11 @@ def _fetch_batch(
         if api_key is not None:
             request_options["api_key"] = api_key
 
-        with Entrez.efetch(**request_options) as handle: # type: ignore (Pylance)
+        with Entrez.efetch(**request_options) as handle: # pyright: ignore[reportUnknownMemberType]
             records: list[SeqRecord] = list(
                 cast(
                     Iterator[SeqRecord],
-                    SeqIO.parse( # type: ignore (Pylance)
+                    SeqIO.parse( # pyright: ignore[reportUnknownMemberType]
                         handle,
                         "fasta",
                     ),  

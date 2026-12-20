@@ -14,11 +14,15 @@ from unittest.mock import patch
 from pathlib import Path
 from typing import Literal
 
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
+
 from influenza_phylogeny.sequences.accessions import (
     ACCESSION_CSV_COLUMNS,
     create_accession_template,
     read_accession_csv,
     validate_accessions,
+    fetch_sequences,
     _fetch_batch
 )
 
@@ -27,6 +31,19 @@ def original_csv_dir() -> Path:
     """Return the directory containing original coursework CSV fixtures."""
 
     return Path(__file__).resolve().parent / "fixtures"
+
+# Helper for tests on fetch_sequence()
+def make_sequence_record(
+    accession: str,
+    sequence: str = "ATGCGTACGTAG",
+) -> SeqRecord:
+    """Create a synthetic SeqRecord for retrieval tests."""
+
+    return SeqRecord(
+        Seq(sequence),
+        id=accession,
+        description="Synthetic retrieval test sequence",
+    )
 
 # ============================================================
 # validate_accessions()
@@ -101,7 +118,7 @@ class TestValidateAccessions:
         """Reject non-sequences and strings passed as containers."""
 
         with pytest.raises(TypeError, match="ordered sequence"):
-            validate_accessions(invalid_input)
+            validate_accessions(invalid_input) # pyright: ignore[reportArgumentType]
 
     def test_rejects_empty_sequence(self):
         """Reject empty accession collections."""
@@ -140,7 +157,7 @@ class TestValidateAccessions:
         """Reject accession values that are not strings."""
 
         with pytest.raises(TypeError, match="must be a string"):
-            validate_accessions(["CY123456", invalid_accession])
+            validate_accessions(["CY123456", invalid_accession]) # pyright: ignore[reportArgumentType]
 
     @pytest.mark.parametrize(
         "invalid_accession",
@@ -1256,4 +1273,548 @@ class TestFetchBatch:
                     ["EU124177.1"],
                     email="researcher@example.org",
                     database="nuccore",
-                )                    
+                )  
+
+# ============================================================
+# fetch_sequences()
+# ============================================================
+
+class TestFetchSequences:
+    """Tests for batched, cached, and resumable sequence retrieval."""
+
+    # --------------------------------------------------------
+    # Basic retrieval and batching
+    # --------------------------------------------------------
+
+    def test_single_batch_retrieval(self):
+        """Retrieve a small accession collection in one batch."""
+
+        accessions = ["A.1", "B.1", "C.1"]
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[
+                make_sequence_record(accession)
+                for accession in accessions
+            ],
+        ) as mock_fetch:
+
+            result = fetch_sequences(
+                accessions,
+                email="researcher@example.org",
+            )
+
+        assert [record.id for record in result] == accessions
+        assert mock_fetch.call_count == 1
+
+    def test_multiple_batches(self):
+        """Divide retrieval into batches of the requested size."""
+
+        accessions = ["A.1", "B.1", "C.1", "D.1", "E.1"]
+
+        def fake_fetch(
+            accessions: list[str],
+            **kwargs: object,
+        ) -> list[SeqRecord]:
+            return [
+                make_sequence_record(accession)
+                for accession in accessions
+            ]
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            side_effect=fake_fetch,
+        ) as mock_fetch:
+
+            result = fetch_sequences(
+                accessions,
+                email="researcher@example.org",
+                batch_size=2,
+            )
+
+        assert [record.id for record in result] == accessions
+        assert mock_fetch.call_count == 3
+
+        batches = [
+            call.kwargs["accessions"]
+            for call in mock_fetch.call_args_list
+        ]
+
+        assert batches == [
+            ["A.1", "B.1"],
+            ["C.1", "D.1"],
+            ["E.1"],
+        ]
+
+    def test_exact_batch_boundary(self):
+        """Do not create an empty batch when the count divides evenly."""
+
+        accessions = ["A.1", "B.1", "C.1", "D.1"]
+
+        def fake_fetch(
+            accessions: list[str],
+            **kwargs: object,
+        ) -> list[SeqRecord]:
+            return [
+                make_sequence_record(accession)
+                for accession in accessions
+            ]
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            side_effect=fake_fetch,
+        ) as mock_fetch:
+
+            fetch_sequences(
+                accessions,
+                email="researcher@example.org",
+                batch_size=2,
+            )
+
+        assert mock_fetch.call_count == 2
+
+    def test_preserves_requested_order(self):
+        """Return records in the original requested accession order."""
+
+        accessions = ["C.1", "A.1", "B.1"]
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[
+                make_sequence_record(accession)
+                for accession in accessions
+            ],
+        ):
+            result = fetch_sequences(
+                accessions,
+                email="researcher@example.org",
+            )
+
+        assert [record.id for record in result] == accessions
+
+    def test_selects_protein_database(self):
+        """Use the protein database when requested."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[make_sequence_record("P.1", "MKTIIALSY")],
+        ) as mock_fetch:
+
+            fetch_sequences(
+                ["P.1"],
+                email="researcher@example.org",
+                sequence_type="protein",
+            )
+
+        assert mock_fetch.call_args.kwargs["database"] == "protein"
+
+    def test_forwards_api_key(self):
+        """Pass an API key to the batch retrieval helper."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[make_sequence_record("A.1")],
+        ) as mock_fetch:
+
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                api_key="test-api-key",
+            )
+
+        assert mock_fetch.call_args.kwargs["api_key"] == "test-api-key"
+
+    # --------------------------------------------------------
+    # Cache behavior
+    # --------------------------------------------------------
+
+    def test_all_cached_skips_entrez(self, tmp_path: Path):
+        """Do not contact NCBI when every requested sequence is cached."""
+
+        from influenza_phylogeny.sequences.cache import _save_cached_sequence
+
+        accessions = ["A.1", "B.1"]
+
+        for accession in accessions:
+            _save_cached_sequence(
+                make_sequence_record(accession),
+                accession,
+                "nucleotide",
+                tmp_path,
+            )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch"
+        ) as mock_fetch:
+
+            result = fetch_sequences(
+                accessions,
+                email="researcher@example.org",
+                cache_dir=tmp_path,
+            )
+
+        mock_fetch.assert_not_called()
+        assert [record.id for record in result] == accessions
+
+    def test_partially_cached_retrieves_only_missing(
+        self,
+        tmp_path: Path,
+    ):
+        """Retrieve only accessions absent from the cache."""
+
+        from influenza_phylogeny.sequences.cache import _save_cached_sequence
+
+        _save_cached_sequence(
+            make_sequence_record("A.1"),
+            "A.1",
+            "nucleotide",
+            tmp_path,
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[
+                make_sequence_record("B.1"),
+                make_sequence_record("C.1"),
+            ],
+        ) as mock_fetch:
+
+            result = fetch_sequences(
+                ["A.1", "B.1", "C.1"],
+                email="researcher@example.org",
+                cache_dir=tmp_path,
+            )
+
+        assert mock_fetch.call_args.kwargs["accessions"] == [
+            "B.1",
+            "C.1",
+        ]
+
+        assert [record.id for record in result] == [
+            "A.1",
+            "B.1",
+            "C.1",
+        ]
+
+    def test_retrieved_sequences_are_cached(self, tmp_path: Path):
+        """Persist successfully retrieved records for subsequent runs."""
+
+        from influenza_phylogeny.sequences.cache import _load_cached_sequence
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[make_sequence_record("A.1")],
+        ):
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                cache_dir=tmp_path,
+            )
+
+        cached = _load_cached_sequence(
+            "A.1",
+            "nucleotide",
+            tmp_path,
+        )
+
+        assert cached is not None
+        assert cached.id == "A.1"
+
+    def test_force_refresh_replaces_cached_record(self, tmp_path: Path):
+        """Replace cached sequences when force_refresh=True."""
+
+        from influenza_phylogeny.sequences.cache import (
+            _save_cached_sequence,
+            _load_cached_sequence,
+        )
+
+        _save_cached_sequence(
+            make_sequence_record("A.1", "AAAA"),
+            "A.1",
+            "nucleotide",
+            tmp_path,
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[make_sequence_record("A.1", "CCCC")],
+        ):
+            result = fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                cache_dir=tmp_path,
+                force_refresh=True,
+            )
+
+        cached = _load_cached_sequence(
+            "A.1",
+            "nucleotide",
+            tmp_path,
+        )
+
+        assert cached is not None
+        assert str(cached.seq) == "CCCC"
+        assert str(result[0].seq) == "CCCC"
+
+    def test_corrupted_cache_raises_error(self, tmp_path: Path):
+        """Reject invalid existing cache entries rather than hiding them."""
+
+        from influenza_phylogeny.sequences.cache import _cache_path
+
+        path = _cache_path("A.1", "nucleotide", tmp_path)
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch"
+        ) as mock_fetch:
+
+            with pytest.raises(ValueError, match="exactly one FASTA record"):
+                fetch_sequences(
+                    ["A.1"],
+                    email="researcher@example.org",
+                    cache_dir=tmp_path,
+                )
+
+        mock_fetch.assert_not_called()
+
+    # --------------------------------------------------------
+    # Recovery from failures
+    # --------------------------------------------------------
+
+    def test_later_batch_failure_preserves_earlier_cache(
+        self,
+        tmp_path: Path,
+    ):
+        """Keep successful downloads when a later batch fails."""
+
+        from influenza_phylogeny.sequences.cache import _load_cached_sequence
+
+        call_count = 0
+
+        def fake_fetch(
+            accessions: list[str],
+            **kwargs: object,
+        ) -> list[SeqRecord]:
+            nonlocal call_count
+            call_count += 1
+
+            if call_count == 2:
+                raise RuntimeError("Simulated network failure")
+
+            return [
+                make_sequence_record(accession)
+                for accession in accessions
+            ]
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            side_effect=fake_fetch,
+        ):
+            with pytest.raises(RuntimeError, match="batch 2"):
+                fetch_sequences(
+                    ["A.1", "B.1", "C.1", "D.1"],
+                    email="researcher@example.org",
+                    batch_size=2,
+                    cache_dir=tmp_path,
+                )
+
+        assert _load_cached_sequence(
+            "A.1", "nucleotide", tmp_path
+        ) is not None
+
+        assert _load_cached_sequence(
+            "B.1", "nucleotide", tmp_path
+        ) is not None
+
+        assert _load_cached_sequence(
+            "C.1", "nucleotide", tmp_path
+        ) is None
+
+    def test_resume_after_failed_batch(self, tmp_path: Path):
+        """Resume retrieval without redownloading completed batches."""
+
+        from influenza_phylogeny.sequences.cache import _save_cached_sequence
+
+        for accession in ["A.1", "B.1"]:
+            _save_cached_sequence(
+                make_sequence_record(accession),
+                accession,
+                "nucleotide",
+                tmp_path,
+            )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[
+                make_sequence_record("C.1"),
+                make_sequence_record("D.1"),
+            ],
+        ) as mock_fetch:
+
+            result = fetch_sequences(
+                ["A.1", "B.1", "C.1", "D.1"],
+                email="researcher@example.org",
+                batch_size=2,
+                cache_dir=tmp_path,
+            )
+
+        assert mock_fetch.call_count == 1
+        assert mock_fetch.call_args.kwargs["accessions"] == [
+            "C.1",
+            "D.1",
+        ]
+
+        assert [record.id for record in result] == [
+            "A.1",
+            "B.1",
+            "C.1",
+            "D.1",
+        ]
+
+    # --------------------------------------------------------
+    # Input validation
+    # --------------------------------------------------------
+
+    @pytest.mark.parametrize(
+        "invalid_email",
+        [
+            "",
+            "   ",
+            123,
+            None,
+        ],
+    )
+    def test_rejects_invalid_email(self, invalid_email: object):
+        """Reject blank or non-string email values."""
+
+        with pytest.raises((TypeError, ValueError)):
+            fetch_sequences(
+                ["A.1"],
+                email=invalid_email,  # pyright: ignore[reportArgumentType]
+            )
+
+    @pytest.mark.parametrize(
+        "invalid_batch_size",
+        [
+            0,
+            -1,
+            True,
+            1.5,
+            "100",
+        ],
+    )
+    def test_rejects_invalid_batch_size(self, invalid_batch_size: object):
+        """Reject invalid batch sizes."""
+
+        with pytest.raises((TypeError, ValueError)):
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                batch_size=invalid_batch_size,  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_rejects_invalid_sequence_type(self):
+        """Reject unsupported biological sequence types."""
+
+        with pytest.raises(ValueError, match="sequence_type"):
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                sequence_type="invalid",  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_rejects_blank_api_key(self):
+        """Reject empty API keys."""
+
+        with pytest.raises(ValueError, match="api_key"):
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                api_key="   ",
+            )
+
+    def test_rejects_invalid_force_refresh(self):
+        """Reject non-Boolean refresh values."""
+
+        with pytest.raises(TypeError, match="force_refresh"):
+            fetch_sequences(
+                ["A.1"],
+                email="researcher@example.org",
+                force_refresh="yes",  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_concurrent_cache_creation_reuses_existing_entry(
+        self,
+        tmp_path: Path,
+    ):
+        """
+        Reuse a valid cache entry if another process creates it
+        while the current retrieval is in progress.
+        """
+
+        from influenza_phylogeny.sequences.cache import (
+            _save_cached_sequence,
+            _load_cached_sequence,
+        )
+
+        accession = "A.1"
+
+        downloaded_record = make_sequence_record(
+            accession,
+            sequence="AAAA",
+        )
+
+        concurrent_record = make_sequence_record(
+            accession,
+            sequence="CCCC",
+        )
+
+        def simulate_concurrent_creation(
+            record: SeqRecord,
+            accession: str,
+            sequence_type: str,
+            cache_dir: Path,
+            overwrite: bool = False,
+        ) -> Path:
+            """Simulate another process saving the accession first."""
+
+            # Write the competing record using the real cache helper.
+            _save_cached_sequence(
+                record=concurrent_record,
+                accession=accession,
+                sequence_type="nucleotide",
+                cache_dir=cache_dir,
+            )
+
+            # Simulate the current process losing the race.
+            raise FileExistsError("Cache entry already exists.")
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions._fetch_batch",
+            return_value=[downloaded_record],
+        ):
+            with patch(
+                "influenza_phylogeny.sequences.accessions._save_cached_sequence",
+                side_effect=simulate_concurrent_creation,
+            ):
+                result = fetch_sequences(
+                    accessions=[accession],
+                    email="researcher@example.org",
+                    cache_dir=tmp_path,
+                )
+
+        # The existing cache entry should take precedence.
+        assert len(result) == 1
+        assert result[0].id == accession
+        assert str(result[0].seq) == "CCCC"
+
+        # Verify that the cached record was not overwritten.
+        cached = _load_cached_sequence(
+            accession,
+            "nucleotide",
+            tmp_path,
+        )
+
+        assert cached is not None
+        assert str(cached.seq) == "CCCC"                  
