@@ -174,14 +174,16 @@ def write_fasta(
     Raises
     ------
     ValueError
-        If the sequence collection is empty.
+        If the collection is empty, identifiers are missing, contain
+        whitespace, or are duplicated, or sequence content is missing
+        or empty.
     FileNotFoundError
         If the destination directory does not exist.
     FileExistsError
         If the destination already exists and overwrite is False.
     OSError
         If the file cannot be written or published.
-
+   
     Notes
     -----
     Records are written in their original order without modifying
@@ -418,7 +420,45 @@ def _validate_sequence_alphabet(
 def _validate_nucleotide_collection(
     sequences: Sequence[SeqRecord],
 ) -> None:
-    """Reject collections mixing DNA and RNA representations."""
+    """
+    Validate nucleotide representation consistency across records.
+
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Collection of structurally validated nucleotide records.
+
+    Raises
+    ------
+    ValueError
+        If the collection contains both thymine (T) and uracil (U).
+
+    Notes
+    -----
+    Sequences containing neither T nor U are compatible with either
+    DNA or RNA representation.
+
+    This function does not convert between DNA and RNA alphabets.
+
+    Individual sequence structure and residue alphabets should be
+    validated before calling this helper.
+    """
+
+    contains_t = False
+    contains_u = False
+
+    for record in sequences:
+
+        sequence = str(record.seq).upper()
+
+        contains_t = contains_t or "T" in sequence
+        contains_u = contains_u or "U" in sequence
+
+        if contains_t and contains_u:
+            raise ValueError(
+                "Nucleotide collection mixes DNA and RNA representations "
+                "(both T and U are present)."
+            )
 
 def _normalize_sequence(
     record: SeqRecord,
