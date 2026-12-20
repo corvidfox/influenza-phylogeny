@@ -1,37 +1,140 @@
-# sequences/fasta.py
-# RESPONSIBILITIES: FASTA preparation
-# Should NOT handle: Tree construction, plotting; Accessions and Alignment 
-# separate
+"""
+/sequences/fasta.py
 
-# DEPENDENCIES
+FASTA file I/O and biological sequence validation.
+
+Provides utilities for reading, writing, and validating nucleotide
+and protein sequences independently of their original data source.
+"""
+
+from collections.abc import Sequence, Iterator
 from pathlib import Path
 from typing import Literal, cast
-from collections.abc import Collection, Sequence
 
-from Bio.Align import MultipleSeqAlignment
+from Bio import SeqIO
 from Bio.SeqRecord import SeqRecord
 
 def read_fasta(
     path: str | Path,
 ) -> list[SeqRecord]:
-    # Load previously downloaded sequences
-    # Input: FASTA file path
-    # Output: list[SeqRecord]
-    
-    # Allow use of previously retrieved data without contacting NCBI -- also
-    # would allow users to supply their own sequences vs relying on Entrez
+    """
+    Read biological sequence records from a FASTA file.
 
-    # VERIFY FILE EXISTS
-    # PARSE FASTA RECORDS WITH BIOPYTHON
-    # RETURN SEQUENCE OBJECTS
-    # RAISE INFORMATIVE ERRORS IF PARSING FAILS
+    Parameters
+    ----------
+    path : str or Path
+        Path to a FASTA file containing nucleotide or protein sequences.
 
-    # Placeholder
-    raise NotImplementedError
+    Returns
+    -------
+    list[SeqRecord]
+        Parsed Biopython sequence records in their original file order.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the specified file does not exist.
+    ValueError
+        If the path is not a regular file, the file is empty,
+        contains no FASTA records, or contains malformed FASTA content.
+    OSError
+        If the file cannot be read.
+    UnicodeError
+        If the file cannot be decoded as UTF-8.
+
+    Notes
+    -----
+    This function performs file-level validation and FASTA parsing only.
+
+    It does not validate biological sequence alphabets, check for
+    duplicate identifiers, or modify sequence contents.
+
+    Biological validation should be performed separately using
+    validate_sequences().
+    """
+
+    # --------------------------------------------------------
+    # Validate file path
+    # --------------------------------------------------------
+
+    fasta_path = Path(path)
+
+    if not fasta_path.exists():
+        raise FileNotFoundError(
+            f"FASTA file not found: {fasta_path}"
+        )
+
+    if not fasta_path.is_file():
+        raise ValueError(
+            f"FASTA path is not a regular file: {fasta_path}"
+        )
+
+    # --------------------------------------------------------
+    # Verify recognizable FASTA structure
+    # --------------------------------------------------------
+
+    try:
+        with fasta_path.open(
+            mode="r",
+            encoding="utf-8",
+        ) as handle:
+
+            # Check that the first nonempty line begins with ">".
+            first_content_line = None
+
+            for line in handle:
+                if line.strip():
+                    first_content_line = line.strip()
+                    break
+
+            if first_content_line is None:
+                raise ValueError(
+                    f"FASTA file is empty: {fasta_path}"
+                )
+
+            if not first_content_line.startswith(">"):
+                raise ValueError(
+                    f"Invalid FASTA format in {fasta_path}: "
+                    "first nonempty line must begin with '>'."
+                )
+
+            # Return to the beginning before parsing.
+            handle.seek(0)
+
+            records: list[SeqRecord] = list(
+                cast(
+                    Iterator[SeqRecord],
+                    SeqIO.parse(  # pyright: ignore[reportUnknownMemberType]
+                        handle,
+                        "fasta",
+                    ),
+                )
+            )
+
+    except (ValueError, UnicodeError):
+        # Preserve informative validation errors.
+        raise
+
+    except OSError as exc:
+        raise OSError(
+            f"Failed to read FASTA file {fasta_path}: {exc}"
+        ) from exc
+
+    # --------------------------------------------------------
+    # Verify records were parsed
+    # --------------------------------------------------------
+
+    if not records:
+        raise ValueError(
+            f"No FASTA records found in {fasta_path}."
+        )
+
+    return records
 
 def write_fasta(
     sequences: Sequence[SeqRecord],
     path: str | Path,
+    overwrite: bool = False,
 ) -> Path:
     # Save sequences in FASTA format
     # Input: Sequence records, output path
