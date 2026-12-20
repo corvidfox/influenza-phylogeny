@@ -7,6 +7,10 @@ Tests are organized by function as the module is developed.
 import pytest
 
 import csv
+
+from io import StringIO
+from unittest.mock import patch
+
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +19,7 @@ from influenza_phylogeny.sequences.accessions import (
     create_accession_template,
     read_accession_csv,
     validate_accessions,
+    _fetch_batch
 )
 
 @pytest.fixture(scope="module")
@@ -970,3 +975,285 @@ class TestCreateAccessionTemplate:
             "taxonomy_id": "464623",
             "vaccine_component": "TRUE",
         }
+
+# ============================================================
+# _fetch_batch()
+# ============================================================
+
+class TestFetchBatch:
+    """Tests for batched NCBI Entrez retrieval and response validation."""
+
+    def test_retrieves_nucleotide_sequences(self):
+        """Retrieve and parse nucleotide FASTA records."""
+
+        fasta = (
+            ">EU124177.1 Influenza A HA\nATGCGTACGTAG\n"
+            ">CY163864.1 Influenza A HA\nATGCGTACGAAG\n"
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ) as mock_fetch:
+
+            records = _fetch_batch(
+                ["EU124177.1", "CY163864.1"],
+                email="researcher@example.org",
+                database="nuccore",
+            )
+
+        assert len(records) == 2
+        assert records[0].id == "EU124177.1"
+        assert records[1].id == "CY163864.1"
+
+        assert str(records[0].seq) == "ATGCGTACGTAG"
+
+        mock_fetch.assert_called_once_with(
+            db="nuccore",
+            id="EU124177.1,CY163864.1",
+            rettype="fasta",
+            retmode="text",
+            email="researcher@example.org",
+        )
+
+    def test_retrieves_protein_sequences(self):
+        """Retrieve protein FASTA records from the correct database."""
+
+        fasta = ">ABU50586.1 Influenza HA protein\nMKTIIALSYIFCLVFA\n"
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ) as mock_fetch:
+
+            records = _fetch_batch(
+                ["ABU50586.1"],
+                email="researcher@example.org",
+                database="protein",
+            )
+
+        assert len(records) == 1
+        assert str(records[0].seq) == "MKTIIALSYIFCLVFA"
+
+        assert mock_fetch.call_args.kwargs["db"] == "protein"
+
+    def test_passes_api_key(self):
+        """Forward an optional API key to Entrez."""
+
+        fasta = ">EU124177.1\nATGC\n"
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ) as mock_fetch:
+
+            _fetch_batch(
+                ["EU124177.1"],
+                email="researcher@example.org",
+                database="nuccore",
+                api_key="test-api-key",
+            )
+
+        assert mock_fetch.call_args.kwargs["api_key"] == "test-api-key"
+
+    def test_preserves_requested_order(self):
+        """Restore accession order when NCBI returns records out of order."""
+
+        fasta = (
+            ">CY163864.1\nAAAA\n"
+            ">EU124177.1\nCCCC\n"
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            records = _fetch_batch(
+                ["EU124177.1", "CY163864.1"],
+                email="researcher@example.org",
+                database="nuccore",
+            )
+
+        assert [record.id for record in records] == [
+            "EU124177.1",
+            "CY163864.1",
+        ]
+
+    def test_rejects_empty_batch(self):
+        """Reject empty accession batches before contacting NCBI."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch"
+        ) as mock_fetch:
+
+            with pytest.raises(ValueError, match="empty accession batch"):
+                _fetch_batch(
+                    [],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+        mock_fetch.assert_not_called()
+
+    def test_rejects_invalid_database(self):
+        """Reject unsupported NCBI databases."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch"
+        ) as mock_fetch:
+
+            with pytest.raises(ValueError, match="Unsupported NCBI database"):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="invalid",
+                )
+
+        mock_fetch.assert_not_called()
+
+    def test_rejects_empty_response(self):
+        """Reject responses containing no FASTA records."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(""),
+        ):
+            with pytest.raises(ValueError, match="returned no sequences"):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_rejects_missing_records(self):
+        """Reject responses missing a requested accession."""
+
+        fasta = ">EU124177.1\nATGC\n"
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            with pytest.raises(
+                ValueError,
+                match="did not return sequences for",
+            ):
+                _fetch_batch(
+                    ["EU124177.1", "CY163864.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_rejects_unexpected_records(self):
+        """Reject records that were not requested."""
+
+        fasta = (
+            ">EU124177.1\nATGC\n"
+            ">UNEXPECTED.1\nGGCC\n"
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            with pytest.raises(
+                ValueError,
+                match="unexpected sequence identifiers",
+            ):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_rejects_duplicate_records(self):
+        """Reject duplicate identifiers in the Entrez response."""
+
+        fasta = (
+            ">EU124177.1\nATGC\n"
+            ">EU124177.1\nGGCC\n"
+        )
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            with pytest.raises(
+                ValueError,
+                match="duplicate sequence identifiers",
+            ):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_rejects_unversioned_response(self):
+        """Require exact accession matches, including version suffixes."""
+
+        fasta = ">EU124177\nATGC\n"
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            with pytest.raises(ValueError, match="did not return sequences"):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_handles_entrez_failure(self):
+        """Wrap Entrez request failures in RuntimeError."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            side_effect=OSError("Simulated network failure"),
+        ):
+            with pytest.raises(
+                RuntimeError,
+                match="NCBI Entrez retrieval failed",
+            ):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )
+
+    def test_handles_fasta_parsing_failure(self):
+        """Wrap FASTA parser exceptions in RuntimeError."""
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(">EU124177.1\nATGC\n"),
+        ):
+            with patch(
+                "influenza_phylogeny.sequences.accessions.SeqIO.parse",
+                side_effect=ValueError("Simulated parsing failure"),
+            ):
+                with pytest.raises(
+                    RuntimeError,
+                    match="NCBI Entrez retrieval failed",
+                ):
+                    _fetch_batch(
+                        ["EU124177.1"],
+                        email="researcher@example.org",
+                        database="nuccore",
+                    )
+
+    def test_rejects_empty_sequence(self):
+        """Reject retrieved FASTA records without sequence content."""
+
+        fasta = ">EU124177.1\n"
+
+        with patch(
+            "influenza_phylogeny.sequences.accessions.Entrez.efetch",
+            return_value=StringIO(fasta),
+        ):
+            with pytest.raises(ValueError, match="empty sequence"):
+                _fetch_batch(
+                    ["EU124177.1"],
+                    email="researcher@example.org",
+                    database="nuccore",
+                )                    

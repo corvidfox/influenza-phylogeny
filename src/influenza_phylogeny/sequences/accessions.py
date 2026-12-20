@@ -6,9 +6,11 @@
 import csv
 from pathlib import Path
 from typing import Final, Literal, cast
-from collections.abc import Sequence
+from collections.abc import Sequence, Iterator
 
+from Bio import Entrez, SeqIO
 from Bio.SeqRecord import SeqRecord
+from .cache import _load_cached_sequence, _save_cached_sequence # type: ignore (Pylance)
 
 # Standard input schema for influenza strain metadata CSV files.
 # Shared by CSV parsing and template generation.
@@ -347,7 +349,7 @@ def fetch_sequences(
     cache_dir: str | Path | None = None,
     api_key: str | None = None,
     force_refresh: bool = False,
-) -> list```
+) -> list[SeqRecord]:
     # batch_size - how many accessions per call
     # cache_dir - enables persistent sequence caching (good for big loads)
     # api_key - allows users with an API key to enter that
@@ -360,6 +362,150 @@ def _fetch_batch(
     accessions: Sequence[str],
     email: str,
     database: str,
-    api_key: str | None,
-) -> list"""Retrieve and validate one batch of NCBI sequences."""
-    raise NotImplementedError
+    api_key: str | None = None,
+) -> list[SeqRecord]:
+    """
+    Retrieve and validate one batch of sequences from NCBI Entrez.
+
+    Parameters
+    ----------
+    accessions : Sequence[str]
+        Ordered collection of validated NCBI accession identifiers.
+    email : str
+        Contact email address for Entrez requests.
+    database : str
+        NCBI database name, such as "nuccore" or "protein".
+    api_key : str or None, default None
+        Optional NCBI API key.
+
+    Returns
+    -------
+    list[SeqRecord]
+        Retrieved sequences in the same order as the requested
+        accession identifiers.
+
+    Raises
+    ------
+    ValueError
+        If the response contains missing, duplicated, or unexpected
+        accession identifiers, or contains no records.
+    RuntimeError
+        If the Entrez request or FASTA parsing fails.
+
+    Notes
+    -----
+    This function performs one Entrez request. Request batching,
+    caching, and recovery are handled by fetch_sequences().
+
+    Returned accession identifiers must exactly match the requested
+    identifiers, including version suffixes.
+
+    Biopython manages Entrez request throttling and retry behavior.
+    """
+
+    if not accessions:
+        raise ValueError("Cannot retrieve an empty accession batch.")
+
+    if database not in NCBI_DBS.values():
+        raise ValueError(
+            f"Unsupported NCBI database: {database!r}"
+        )
+    
+    # --------------------------------------------------------
+    # Retrieve FASTA records
+    # --------------------------------------------------------
+
+    try:
+        request_options: dict[str, str] = {
+            "db": database,
+            "id": ",".join(accessions),
+            "rettype": "fasta",
+            "retmode": "text",
+            "email": email,
+        }
+
+        if api_key is not None:
+            request_options["api_key"] = api_key
+
+        with Entrez.efetch(**request_options) as handle: # type: ignore (Pylance)
+            records: list[SeqRecord] = list(
+                cast(
+                    Iterator[SeqRecord],
+                    SeqIO.parse( # type: ignore (Pylance)
+                        handle,
+                        "fasta",
+                    ),  
+                )
+            )
+
+    except Exception as exc:
+        raise RuntimeError(
+            f"NCBI Entrez retrieval failed for database "
+            f"{database!r}: {exc}"
+        ) from exc
+
+    # --------------------------------------------------------
+    # Validate returned records
+    # --------------------------------------------------------
+
+    if not records:
+        raise ValueError(
+            "NCBI returned no sequences for the requested accessions."
+        )
+
+    requested_ids: set[str] = set(accessions)
+    returned_ids: list[str] = []
+
+    # Validate identifiers before using them in comparisons.
+    for index, record in enumerate(records):
+
+        if record.id is None or not record.id.strip():
+            raise ValueError(
+                f"NCBI returned a sequence without a valid identifier "
+                f"at position {index}."
+            )
+
+        if record.seq is None or len(record.seq) == 0:
+            raise ValueError(
+                f"NCBI returned an empty sequence for accession "
+                f"{record.id!r}."
+            )
+
+        returned_ids.append(record.id)
+
+    returned_id_set: set[str] = set(returned_ids)
+
+    # Reject duplicate records.
+    if len(returned_ids) != len(returned_id_set):
+        raise ValueError(
+            "NCBI returned duplicate sequence identifiers."
+        )
+
+    # Identify missing or unexpected records.
+    missing_ids = requested_ids - returned_id_set
+    unexpected_ids = returned_id_set - requested_ids
+
+    if missing_ids:
+        raise ValueError(
+            "NCBI did not return sequences for: "
+            + ", ".join(sorted(missing_ids))
+        )
+
+    if unexpected_ids:
+        raise ValueError(
+            "NCBI returned unexpected sequence identifiers: "
+            + ", ".join(sorted(unexpected_ids))
+        )
+
+    # --------------------------------------------------------
+    # Restore requested accession order
+    # --------------------------------------------------------
+
+    record_map: dict[str, SeqRecord] = dict(
+        zip(returned_ids, records)
+    )
+
+    return [
+        record_map[accession]
+        for accession in accessions
+    ]
