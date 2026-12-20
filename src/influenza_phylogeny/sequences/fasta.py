@@ -463,4 +463,41 @@ def _validate_nucleotide_collection(
 def _normalize_sequence(
     record: SeqRecord,
 ) -> SeqRecord:
-    """Return a copy of a SeqRecord with uppercase sequence residues."""
+    """
+    Return an independent copy of a sequence record with uppercase residues.
+
+    Parameters
+    ----------
+    record : SeqRecord
+        Biological sequence record to normalize.
+
+    Returns
+    -------
+    SeqRecord
+        Deep-copied record with uppercase biological sequence content.
+
+    Raises
+    ------
+    ValueError
+        If the record has no sequence content.
+
+    Notes
+    -----
+    The original SeqRecord is not modified.
+
+    Identifiers, descriptions, annotations, features, and other
+    metadata are preserved through deep copying.
+
+    Only sequence capitalization is changed.
+    """
+
+    if record.seq is None:
+        raise ValueError(
+            "Cannot normalize a record without sequence content."
+        )
+
+    normalized = deepcopy(record)
+
+    normalized.seq = Seq(str(record.seq).upper())
+
+    return normalized
