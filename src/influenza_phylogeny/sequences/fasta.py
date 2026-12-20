@@ -9,13 +9,28 @@ and protein sequences independently of their original data source.
 
 import os
 import tempfile
+from copy import deepcopy
 
 from collections.abc import Sequence, Iterator
 from pathlib import Path
 from typing import Literal, cast
 
+from Bio.Seq import Seq
 from Bio import SeqIO
 from Bio.SeqRecord import SeqRecord
+
+# Standard IUPAC nucleotide symbols, including ambiguity codes.
+# T and U are both recognized but cannot coexist within a collection.
+NUCLEOTIDE_ALPHABET: frozenset[str] = frozenset(
+    "ACGTURYSWKMBDHVN"
+)
+
+# Standard amino acids, ambiguity codes, and special residues.
+# B = D/N, Z = E/Q, J = I/L, X = unknown.
+# U = selenocysteine, O = pyrrolysine.
+PROTEIN_ALPHABET: frozenset[str] = frozenset(
+    "ACDEFGHIKLMNPQRSTVWYBJZXUO"
+)
 
 def read_fasta(
     path: str | Path,
@@ -274,3 +289,84 @@ def validate_sequences(
 
     # Placeholder
     raise NotImplementedError
+
+def _validate_record_structure(
+    sequences: Sequence[SeqRecord],
+) -> None:
+    """
+    Validate the structure of a biological sequence collection.
+
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Ordered collection of biological sequence records.
+
+    Raises
+    ------
+    TypeError
+        If an element is not a Biopython SeqRecord.
+    ValueError
+        If the collection is empty, identifiers are missing or
+        duplicated, or sequence content is missing or empty.
+
+    Notes
+    -----
+    This function performs structural validation only.
+
+    It does not validate biological alphabets, normalize residues,
+    or modify the supplied records.
+    """
+
+    if not sequences:
+        raise ValueError(
+            "At least one sequence record is required."
+        )
+
+    seen: set[str] = set()
+
+    for index, record in enumerate(sequences):
+
+        if not isinstance(record, SeqRecord):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError(
+                f"Record at index {index} must be a SeqRecord."
+            )
+
+        # Reject missing, blank, or whitespace-containing identifiers.
+        if record.id is None or not record.id.strip():
+            raise ValueError(
+                f"Record at index {index} has a missing or empty identifier."
+            )
+
+        if any(char.isspace() for char in record.id):
+            raise ValueError(
+                f"Record at index {index} has an identifier containing "
+                f"whitespace: {record.id!r}."
+            )
+
+        if record.id in seen:
+            raise ValueError(
+                f"Duplicate sequence identifier: {record.id!r}."
+            )
+
+        if record.seq is None or len(record.seq) == 0:
+            raise ValueError(
+                f"Sequence for record {record.id!r} is missing or empty."
+            )
+
+        seen.add(record.id)
+
+def _validate_sequence_alphabet(
+    sequence: str,
+    sequence_type: Literal["nucleotide", "protein"],
+) -> None:
+    """Validate residue characters against the selected biological alphabet."""
+
+def _validate_nucleotide_collection(
+    sequences: Sequence[SeqRecord],
+) -> None:
+    """Reject collections mixing DNA and RNA representations."""
+
+def _normalize_sequence(
+    record: SeqRecord,
+) -> SeqRecord:
+    """Return a copy of a SeqRecord with uppercase sequence residues."""
