@@ -8,12 +8,13 @@ and protein sequences independently of their original data source.
 """
 
 import os
+import csv
 import tempfile
 from copy import deepcopy
 
 from collections.abc import Sequence, Iterator
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, cast, TypedDict
 
 from Bio.Seq import Seq
 from Bio import SeqIO
@@ -30,6 +31,45 @@ NUCLEOTIDE_ALPHABET: frozenset[str] = frozenset(
 # U = selenocysteine, O = pyrrolysine.
 PROTEIN_ALPHABET: frozenset[str] = frozenset(
     "ACDEFGHIKLMNPQRSTVWYBJZXUO"
+)
+
+# Nucleotide ambiguity symbols, excluding standard A/C/G/T/U.
+NUCLEOTIDE_AMBIGUITY: frozenset[str] = frozenset(
+    "RYSWKMBDHVN"
+)
+
+# Protein ambiguity symbols.
+# U and O are specific amino acids, not ambiguity codes.
+PROTEIN_AMBIGUITY: frozenset[str] = frozenset(
+    "BJZX"
+)
+
+class SequenceSummary(TypedDict):
+    """Per-sequence quality diagnostics for unaligned biological sequences."""
+
+    sequence_id: str
+    sequence_type: Literal["nucleotide", "protein"]
+    length: int
+    ambiguous_count: int
+    ambiguous_fraction: float
+    gc_fraction: float | None
+    representation: Literal["DNA", "RNA", "indeterminate", "mixed"] | None
+    invalid_count: int
+    invalid_symbols: str
+    mixed_t_u: bool
+
+# Standard column order for exported sequence-quality diagnostics.
+SEQUENCE_SUMMARY_COLUMNS: tuple[str, ...] = (
+    "sequence_id",
+    "sequence_type",
+    "length",
+    "ambiguous_count",
+    "ambiguous_fraction",
+    "gc_fraction",
+    "representation",
+    "invalid_count",
+    "invalid_symbols",
+    "mixed_t_u",
 )
 
 def read_fasta(
@@ -273,24 +313,420 @@ def write_fasta(
 
     return output_path
 
+def summarize_sequences(
+    sequences: Sequence[SeqRecord],
+    sequence_type: Literal["nucleotide", "protein"],
+) -> list[SequenceSummary]:
+    """
+    Calculate per-sequence quality diagnostics for biological sequences.
+
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Collection of unaligned biological sequence records.
+    sequence_type : {"nucleotide", "protein"}
+        Expected biological sequence type.
+
+    Returns
+    -------
+    list[SequenceSummary]
+        Per-sequence diagnostic summaries in the original record order.
+
+    Raises
+    ------
+    TypeError
+        If the collection contains objects that are not SeqRecords.
+    ValueError
+        If the sequence type is unsupported, the collection is empty,
+        record identifiers are missing or duplicated, or sequence
+        content is missing or empty.
+
+    Notes
+    -----
+    This function performs diagnostic assessment rather than strict
+    biological validation.
+
+    Invalid residues are counted and reported rather than rejected.
+
+    Nucleotide ambiguity symbols:
+        R, Y, S, W, K, M, B, D, H, V, N
+
+    Protein ambiguity symbols:
+        B, J, Z, X
+
+    U (selenocysteine) and O (pyrrolysine) are treated as valid,
+    nonambiguous protein residues.
+
+    GC fraction is calculated using only unambiguous nucleotide
+    positions (A, C, G, T, U). Ambiguous and invalid residues are
+    excluded from the denominator.
+
+    Sequences containing neither T nor U are classified as
+    indeterminate. Sequences containing both are flagged as mixed.
+
+    Original records are not modified.
+    """
+
+    # --------------------------------------------------------
+    # Validate inputs
+    # --------------------------------------------------------
+
+    if sequence_type not in ("nucleotide", "protein"):
+        raise ValueError(
+            "sequence_type must be 'nucleotide' or 'protein'."
+        )
+
+    _validate_record_structure(sequences)
+
+    # --------------------------------------------------------
+    # Select biological alphabets
+    # --------------------------------------------------------
+
+    if sequence_type == "nucleotide":
+        allowed = NUCLEOTIDE_ALPHABET
+        ambiguous = NUCLEOTIDE_AMBIGUITY
+
+    else:
+        allowed = PROTEIN_ALPHABET
+        ambiguous = PROTEIN_AMBIGUITY
+
+    summaries: list[SequenceSummary] = []
+
+    # --------------------------------------------------------
+    # Calculate per-sequence diagnostics
+    # --------------------------------------------------------
+
+    for record in sequences:
+
+        sequence = str(record.seq).upper()
+        length = len(sequence)
+
+        ambiguous_count = sum(
+            residue in ambiguous
+            for residue in sequence
+        )
+
+        ambiguous_fraction = ambiguous_count / length
+
+        invalid_residues = [
+            residue
+            for residue in sequence
+            if residue not in allowed
+        ]
+
+        invalid_count = len(invalid_residues)
+
+        invalid_symbols = ", ".join(
+            sorted(set(invalid_residues))
+        )
+
+        # ----------------------------------------------------
+        # Nucleotide-specific diagnostics
+        # ----------------------------------------------------
+
+        if sequence_type == "nucleotide":
+
+            contains_t = "T" in sequence
+            contains_u = "U" in sequence
+
+            mixed_t_u = contains_t and contains_u
+
+            if mixed_t_u:
+                representation = "mixed"
+
+            elif contains_t:
+                representation = "DNA"
+
+            elif contains_u:
+                representation = "RNA"
+
+            else:
+                representation = "indeterminate"
+
+            unambiguous_count = sum(
+                residue in "ACGTU"
+                for residue in sequence
+            )
+
+            gc_count = sequence.count("G") + sequence.count("C")
+
+            gc_fraction = (
+                gc_count / unambiguous_count
+                if unambiguous_count > 0
+                else None
+            )
+
+        # ----------------------------------------------------
+        # Protein-specific diagnostics
+        # ----------------------------------------------------
+
+        else:
+            representation = None
+            gc_fraction = None
+            mixed_t_u = False
+
+        # ----------------------------------------------------
+        # Construct typed summary
+        # ----------------------------------------------------
+        sequence_id = record.id
+
+        if sequence_id is None:
+            raise ValueError("Sequence record has no identifier.")
+
+        summary: SequenceSummary = {
+            "sequence_id": sequence_id,
+            "sequence_type": sequence_type,
+            "length": length,
+            "ambiguous_count": ambiguous_count,
+            "ambiguous_fraction": ambiguous_fraction,
+            "gc_fraction": gc_fraction,
+            "representation": representation,
+            "invalid_count": invalid_count,
+            "invalid_symbols": invalid_symbols,
+            "mixed_t_u": mixed_t_u,
+        }
+
+        summaries.append(summary)
+
+    return summaries
+
+def write_sequence_summary(
+    summaries: Sequence[SequenceSummary],
+    path: str | Path,
+    overwrite: bool = False,
+) -> Path:
+    """
+    Export sequence-quality diagnostics to a CSV file.
+
+    Parameters
+    ----------
+    summaries : Sequence[SequenceSummary]
+        Ordered collection of per-sequence diagnostic summaries.
+    path : str or Path
+        Destination CSV file path.
+    overwrite : bool, default False
+        Whether an existing destination file may be replaced.
+
+    Returns
+    -------
+    Path
+        Path to the written CSV file.
+
+    Raises
+    ------
+    ValueError
+        If the summary collection is empty or required fields are missing.
+    FileNotFoundError
+        If the destination directory does not exist.
+    FileExistsError
+        If the destination already exists and overwrite is False.
+    OSError
+        If the CSV cannot be written or published.
+
+    Notes
+    -----
+    Output columns follow SEQUENCE_SUMMARY_COLUMNS.
+
+    Summary order is preserved. No sorting or filtering is performed.
+
+    Missing optional values, such as protein GC fraction, are written
+    as empty CSV fields.
+
+    Files are serialized to a temporary file in the destination
+    directory and published using atomic filesystem operations.
+
+    Existing files are never overwritten unless overwrite=True.
+    """
+
+    # --------------------------------------------------------
+    # Validate inputs
+    # --------------------------------------------------------
+
+    if not summaries:
+        raise ValueError(
+            "Cannot write an empty collection of sequence summaries."
+        )
+
+    output_path = Path(path)
+
+    if not output_path.parent.is_dir():
+        raise FileNotFoundError(
+            f"Output directory does not exist: {output_path.parent}"
+        )
+
+    if output_path.exists() and not overwrite:
+        raise FileExistsError(
+            f"Sequence summary destination already exists: {output_path}"
+        )
+
+    # Verify that each summary contains the expected fields.
+    required_fields = set(SEQUENCE_SUMMARY_COLUMNS)
+
+    for index, summary in enumerate(summaries):
+
+        missing_fields = required_fields - set(summary)
+
+        if missing_fields:
+            raise ValueError(
+                f"Summary at index {index} is missing required fields: "
+                + ", ".join(sorted(missing_fields))
+            )
+
+        # Check for extra, unexpected fields in the output
+        extra_fields = set(summary) - required_fields
+
+        if extra_fields:
+            raise ValueError(
+                f"Summary at index {index} contains unexpected fields: "
+                + ", ".join(sorted(extra_fields))
+            )
+
+    # --------------------------------------------------------
+    # Serialize to temporary CSV
+    # --------------------------------------------------------
+
+    temporary_path: Path | None = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="",
+            suffix=".tmp",
+            prefix=".summary_",
+            dir=output_path.parent,
+            delete=False,
+        ) as handle:
+
+            temporary_path = Path(handle.name)
+
+            writer = csv.DictWriter(
+                handle,
+                fieldnames=SEQUENCE_SUMMARY_COLUMNS,
+            )
+
+            writer.writeheader()
+
+            for summary in summaries:
+                writer.writerow(summary)
+
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        # ----------------------------------------------------
+        # Publish completed CSV
+        # ----------------------------------------------------
+
+        if overwrite:
+            os.replace(temporary_path, output_path)
+
+        else:
+            os.link(temporary_path, output_path)
+
+    finally:
+        # Remove temporary files after success or failure.
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    return output_path
+
 def validate_sequences(
     sequences: Sequence[SeqRecord],
     sequence_type: Literal["nucleotide", "protein"],
-) -> list[SeqRecord]:
-    # Check sequence suitability against assumptions
-    # Input: list[SeqRecord]
-    # Output: Validated list[SeqRecord]
+    ) -> list[SeqRecord]:
+    """
+    Validate and normalize a collection of biological sequences.
 
-    # Differentiate between invalid and ambiguous sequence characters
-    # Invalid == rejected, standard ambiguity codes allowed
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Ordered collection of unaligned biological sequence records.
+    sequence_type : {"nucleotide", "protein"}
+        Expected biological sequence type.
 
-    # CHECK THAT SEQUENCES ARE NONEMPTY
-    # DETECT DUPLICATE RECORD IDENTIFIERS
-    # VALIDATE ALLOWABLE SEQUENCE CHARACTERS
-    # IDENTIFY UNEXPECTED OR AMBIGUOUS RESIDUES
+    Returns
+    -------
+    list[SeqRecord]
+        Independent copies of validated records, preserving original
+        ordering and metadata, with sequence residues converted to
+        uppercase.
 
-    # Placeholder
-    raise NotImplementedError
+    Raises
+    ------
+    TypeError
+        If the collection contains objects that are not SeqRecords.
+    ValueError
+        If the sequence type is unsupported, the collection is empty,
+        identifiers are missing, contain whitespace, or are duplicated,
+        sequences are empty, invalid residues are present, or nucleotide
+        representations are inconsistent.
+
+    Notes
+    -----
+    Validation includes:
+        - Record structure and identifier integrity.
+        - Nonempty sequence content.
+        - Nucleotide or protein residue alphabet validation.
+        - DNA/RNA representation consistency for nucleotide collections.
+
+    Standard IUPAC ambiguity codes are accepted.
+
+    Alignment gaps and protein stop symbols are rejected.
+
+    Validation does not modify the original records. Returned records
+    are independent copies with uppercase sequence residues.
+
+    This function does not perform alignment, translation,
+    reverse complementation, or DNA/RNA conversion.
+
+    For non-destructive quality diagnostics, use summarize_sequences()
+    before validation. Diagnostic results can be exported using
+    write_sequence_summary().
+    """
+
+    # --------------------------------------------------------
+    # Validate requested sequence type
+    # --------------------------------------------------------
+
+    if sequence_type not in ("nucleotide", "protein"):
+        raise ValueError(
+            "sequence_type must be 'nucleotide' or 'protein'."
+        )
+
+    # --------------------------------------------------------
+    # Validate record structure
+    # --------------------------------------------------------
+
+    _validate_record_structure(sequences)
+
+    # --------------------------------------------------------
+    # Validate biological sequence alphabets
+    # --------------------------------------------------------
+
+    for record in sequences:
+
+        _validate_sequence_alphabet(
+            sequence=str(record.seq),
+            sequence_type=sequence_type,
+        )
+
+    # --------------------------------------------------------
+    # Validate nucleotide collection consistency
+    # --------------------------------------------------------
+
+    if sequence_type == "nucleotide":
+        _validate_nucleotide_collection(sequences)
+
+    # --------------------------------------------------------
+    # Normalize and return independent records
+    # --------------------------------------------------------
+
+    normalized: list[SeqRecord] = [
+        _normalize_sequence(record)
+        for record in sequences
+    ]
+
+    return normalized
 
 def _validate_record_structure(
     sequences: Sequence[SeqRecord],

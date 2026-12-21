@@ -7,6 +7,7 @@ and preservation of sequence content.
 
 import pytest
 import os
+import csv
 
 from copy import deepcopy
 from pathlib import Path
@@ -16,8 +17,13 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
 from influenza_phylogeny.sequences.fasta import (
+    SEQUENCE_SUMMARY_COLUMNS,
+    SequenceSummary,
     read_fasta,
     write_fasta,
+    summarize_sequences,
+    write_sequence_summary,
+    validate_sequences,
     _validate_record_structure,
     _validate_sequence_alphabet,
     _validate_nucleotide_collection,
@@ -39,6 +45,37 @@ def sample_fasta_records() -> list[SeqRecord]:
             id="SEQ_B",
             description="Second synthetic sequence",
         ),
+    ]
+
+@pytest.fixture
+def sample_summaries() -> list[SequenceSummary]:
+    """Create representative sequence-quality diagnostics."""
+
+    return [
+        {
+            "sequence_id": "SEQ_A",
+            "sequence_type": "nucleotide",
+            "length": 6,
+            "ambiguous_count": 2,
+            "ambiguous_fraction": 2 / 6,
+            "gc_fraction": 2 / 4,
+            "representation": "DNA",
+            "invalid_count": 0,
+            "invalid_symbols": "",
+            "mixed_t_u": False,
+        },
+        {
+            "sequence_id": "SEQ_B",
+            "sequence_type": "protein",
+            "length": 8,
+            "ambiguous_count": 1,
+            "ambiguous_fraction": 1 / 8,
+            "gc_fraction": None,
+            "representation": None,
+            "invalid_count": 0,
+            "invalid_symbols": "",
+            "mixed_t_u": False,
+        },
     ]
 
 # ============================================================
@@ -1130,3 +1167,980 @@ class TestNormalizeSequence:
 
         with pytest.raises(ValueError, match="without sequence content"):
             _normalize_sequence(record)
+
+# ============================================================
+# summarize_sequences()
+# ============================================================
+
+class TestSummarizeSequences:
+    """Tests for non-destructive biological sequence diagnostics."""
+
+    # --------------------------------------------------------
+    # Nucleotide representation
+    # --------------------------------------------------------
+
+    def test_identifies_dna(self):
+        """Identify nucleotide sequences containing T but not U."""
+
+        records = [
+            SeqRecord(Seq("ATGCTT"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["representation"] == "DNA"
+        assert result[0]["mixed_t_u"] is False
+
+    def test_identifies_rna(self):
+        """Identify nucleotide sequences containing U but not T."""
+
+        records = [
+            SeqRecord(Seq("AUGCUU"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["representation"] == "RNA"
+        assert result[0]["mixed_t_u"] is False
+
+    def test_identifies_indeterminate_representation(self):
+        """Identify sequences containing neither T nor U."""
+
+        records = [
+            SeqRecord(Seq("ACGACG"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["representation"] == "indeterminate"
+        assert result[0]["mixed_t_u"] is False
+
+    def test_identifies_mixed_t_u(self):
+        """Flag nucleotide sequences containing both T and U."""
+
+        records = [
+            SeqRecord(Seq("ATGCUU"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["representation"] == "mixed"
+        assert result[0]["mixed_t_u"] is True
+
+    def test_representation_is_case_insensitive(self):
+        """Recognize nucleotide representation regardless of case."""
+
+        records = [
+            SeqRecord(Seq("augcuu"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["representation"] == "RNA"
+
+    # --------------------------------------------------------
+    # Ambiguity diagnostics
+    # --------------------------------------------------------
+
+    def test_counts_nucleotide_ambiguity(self):
+        """Count standard IUPAC nucleotide ambiguity symbols."""
+
+        records = [
+            SeqRecord(Seq("ACGTRYSWKMBDHVN"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["length"] == 15
+        assert result[0]["ambiguous_count"] == 11
+        assert result[0]["ambiguous_fraction"] == pytest.approx(11 / 15)
+
+    def test_counts_protein_ambiguity(self):
+        """Count B, J, Z, and X as ambiguous amino-acid symbols."""
+
+        records = [
+            SeqRecord(Seq("ACDEBJZX"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "protein")
+
+        assert result[0]["ambiguous_count"] == 4
+        assert result[0]["ambiguous_fraction"] == pytest.approx(4 / 8)
+
+    def test_does_not_count_u_o_as_protein_ambiguity(self):
+        """Treat U and O as specific amino acids, not ambiguity codes."""
+
+        records = [
+            SeqRecord(Seq("ACDEUO"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "protein")
+
+        assert result[0]["ambiguous_count"] == 0
+        assert result[0]["ambiguous_fraction"] == 0.0
+
+    def test_handles_lowercase_ambiguity(self):
+        """Count ambiguity symbols regardless of capitalization."""
+
+        records = [
+            SeqRecord(Seq("acgtnn"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["ambiguous_count"] == 2
+        assert result[0]["ambiguous_fraction"] == pytest.approx(2 / 6)
+
+    # --------------------------------------------------------
+    # GC fraction
+    # --------------------------------------------------------
+
+    def test_calculates_gc_fraction(self):
+        """Calculate GC fraction among unambiguous nucleotide positions."""
+
+        records = [
+            SeqRecord(Seq("ACGTTG"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["gc_fraction"] == pytest.approx(3 / 6)
+
+    def test_excludes_ambiguous_bases_from_gc_denominator(self):
+        """Exclude ambiguity symbols from GC calculations."""
+
+        records = [
+            SeqRecord(Seq("ACGNN"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["gc_fraction"] == pytest.approx(2 / 3)
+
+    def test_excludes_invalid_residues_from_gc_denominator(self):
+        """Exclude invalid characters from GC calculations."""
+
+        records = [
+            SeqRecord(Seq("ACG--"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["gc_fraction"] == pytest.approx(2 / 3)
+
+    def test_returns_none_when_gc_cannot_be_calculated(self):
+        """Return None when no unambiguous nucleotide positions exist."""
+
+        records = [
+            SeqRecord(Seq("NNNN"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["gc_fraction"] is None
+
+    def test_protein_gc_fraction_is_none(self):
+        """Do not calculate GC fraction for protein sequences."""
+
+        records = [
+            SeqRecord(Seq("MKTIIALSY"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "protein")
+
+        assert result[0]["gc_fraction"] is None
+
+    # --------------------------------------------------------
+    # Invalid-residue diagnostics
+    # --------------------------------------------------------
+
+    def test_counts_invalid_residues(self):
+        """Count all invalid residue occurrences."""
+
+        records = [
+            SeqRecord(Seq("ATGC--123"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["invalid_count"] == 5
+
+    def test_reports_unique_invalid_symbols(self):
+        """Report each distinct invalid symbol once."""
+
+        records = [
+            SeqRecord(Seq("ATGC--11"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["invalid_symbols"] == "-, 1"
+
+    def test_valid_sequence_has_no_invalid_residues(self):
+        """Return zero invalid residues for valid sequences."""
+
+        records = [
+            SeqRecord(Seq("ATGCNN"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert result[0]["invalid_count"] == 0
+        assert result[0]["invalid_symbols"] == ""
+
+    def test_reports_invalid_protein_residues(self):
+        """Identify invalid symbols in protein sequences."""
+
+        records = [
+            SeqRecord(Seq("MKT-*"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "protein")
+
+        assert result[0]["invalid_count"] == 2
+        assert result[0]["invalid_symbols"] == "*, -"
+
+    # --------------------------------------------------------
+    # Output structure and ordering
+    # --------------------------------------------------------
+
+    def test_preserves_record_order(self):
+        """Return summaries in the original sequence order."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_Z"),
+            SeqRecord(Seq("GGCC"), id="SEQ_A"),
+            SeqRecord(Seq("TTAA"), id="SEQ_M"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert [summary["sequence_id"] for summary in result] == [
+            "SEQ_Z",
+            "SEQ_A",
+            "SEQ_M",
+        ]
+
+    def test_returns_expected_fields(self):
+        """Return the complete SequenceSummary schema."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "nucleotide")
+
+        assert set(result[0]) == {
+            "sequence_id",
+            "sequence_type",
+            "length",
+            "ambiguous_count",
+            "ambiguous_fraction",
+            "gc_fraction",
+            "representation",
+            "invalid_count",
+            "invalid_symbols",
+            "mixed_t_u",
+        }
+
+    def test_protein_representation_is_none(self):
+        """Do not assign DNA/RNA representation to protein sequences."""
+
+        records = [
+            SeqRecord(Seq("MKTIIALSY"), id="SEQ_A"),
+        ]
+
+        result = summarize_sequences(records, "protein")
+
+        assert result[0]["representation"] is None
+        assert result[0]["mixed_t_u"] is False
+
+    def test_does_not_modify_original_records(self):
+        """Diagnostics must not alter sequence content or identifiers."""
+
+        records = [
+            SeqRecord(Seq("atgcNN"), id="SEQ_A"),
+            SeqRecord(Seq("ggcc"), id="SEQ_B"),
+        ]
+
+        original_sequences = [str(record.seq) for record in records]
+        original_ids = [record.id for record in records]
+
+        summarize_sequences(records, "nucleotide")
+
+        assert [str(record.seq) for record in records] == original_sequences
+        assert [record.id for record in records] == original_ids
+
+    # --------------------------------------------------------
+    # Input validation
+    # --------------------------------------------------------
+
+    def test_rejects_invalid_sequence_type(self):
+        """Reject unsupported biological sequence types."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="sequence_type"):
+            summarize_sequences(
+                records,
+                "invalid",  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_rejects_empty_collection(self):
+        """Reject empty sequence collections."""
+
+        with pytest.raises(ValueError, match="At least one sequence"):
+            summarize_sequences([], "nucleotide")
+
+    def test_rejects_duplicate_identifiers(self):
+        """Propagate structural validation errors."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("GGCC"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="Duplicate sequence identifier"):
+            summarize_sequences(records, "nucleotide")
+
+# ============================================================
+# write_sequence_summary()
+# ============================================================
+
+class TestWriteSequenceSummary:
+    """Tests for safe CSV export of sequence-quality diagnostics."""
+
+    # --------------------------------------------------------
+    # Successful writes
+    # --------------------------------------------------------
+
+    def test_creates_csv_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Create a CSV file at the requested destination."""
+
+        output_path = tmp_path / "summary.csv"
+
+        result = write_sequence_summary(
+            sample_summaries,
+            output_path,
+        )
+
+        assert result == output_path
+        assert output_path.is_file()
+
+    def test_writes_expected_headers(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Write the exact diagnostic schema in the defined order."""
+
+        output_path = tmp_path / "summary.csv"
+
+        write_sequence_summary(sample_summaries, output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            reader = csv.reader(handle)
+            headers = next(reader)
+
+        assert headers == list(SEQUENCE_SUMMARY_COLUMNS)
+
+    def test_preserves_summary_order(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Preserve the original order of diagnostic summaries."""
+
+        output_path = tmp_path / "summary.csv"
+
+        write_sequence_summary(sample_summaries, output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.DictReader(handle))
+
+        assert [row["sequence_id"] for row in rows] == [
+            "SEQ_A",
+            "SEQ_B",
+        ]
+
+    def test_preserves_numeric_values(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Preserve numeric diagnostic values without rounding."""
+
+        output_path = tmp_path / "summary.csv"
+
+        write_sequence_summary(sample_summaries, output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.DictReader(handle))
+
+        assert int(rows[0]["length"]) == 6
+        assert int(rows[0]["ambiguous_count"]) == 2
+
+        assert float(rows[0]["ambiguous_fraction"]) == pytest.approx(2 / 6)
+        assert float(rows[0]["gc_fraction"]) == pytest.approx(2 / 4)
+
+    def test_writes_none_as_empty_field(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Represent missing optional values as empty CSV fields."""
+
+        output_path = tmp_path / "summary.csv"
+
+        write_sequence_summary(sample_summaries, output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.DictReader(handle))
+
+        assert rows[1]["gc_fraction"] == ""
+        assert rows[1]["representation"] == ""
+
+    def test_preserves_boolean_values(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Serialize Boolean diagnostics consistently."""
+
+        output_path = tmp_path / "summary.csv"
+
+        write_sequence_summary(sample_summaries, output_path)
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.DictReader(handle))
+
+        assert rows[0]["mixed_t_u"] == "False"
+        assert rows[1]["mixed_t_u"] == "False"
+
+    def test_accepts_string_path(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Accept string paths as well as Path objects."""
+
+        output_path = tmp_path / "summary.csv"
+
+        result = write_sequence_summary(
+            sample_summaries,
+            str(output_path),
+        )
+
+        assert result == output_path
+
+    def test_does_not_modify_summaries(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Writing must not mutate the supplied diagnostic dictionaries."""
+
+        from copy import deepcopy
+
+        original = deepcopy(sample_summaries)
+
+        write_sequence_summary(
+            sample_summaries,
+            tmp_path / "summary.csv",
+        )
+
+        assert sample_summaries == original
+
+    # --------------------------------------------------------
+    # Input validation
+    # --------------------------------------------------------
+
+    def test_rejects_empty_collection(self, tmp_path: Path):
+        """Reject empty diagnostic collections."""
+
+        with pytest.raises(ValueError, match="empty collection"):
+            write_sequence_summary([], tmp_path / "summary.csv")
+
+    def test_rejects_missing_fields(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Reject summaries missing required schema fields."""
+
+        incomplete = dict(sample_summaries[0])
+        del incomplete["gc_fraction"]
+
+        with pytest.raises(ValueError, match="missing required fields"):
+            write_sequence_summary(
+                [incomplete],  # pyright: ignore[reportArgumentType]
+                tmp_path / "summary.csv",
+            )
+
+    def test_rejects_unexpected_fields(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Reject summaries containing fields outside the schema."""
+
+        unexpected = dict(sample_summaries[0])
+        unexpected["extra_field"] = "unexpected"
+
+        with pytest.raises(ValueError, match="unexpected fields"):
+            write_sequence_summary(
+                [unexpected],  # pyright: ignore[reportArgumentType]
+                tmp_path / "summary.csv",
+            )
+
+    def test_rejects_missing_parent_directory(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Do not automatically create missing output directories."""
+
+        output_path = tmp_path / "missing" / "summary.csv"
+
+        with pytest.raises(FileNotFoundError):
+            write_sequence_summary(sample_summaries, output_path)
+
+        assert not output_path.parent.exists()
+
+    # --------------------------------------------------------
+    # Overwrite protection
+    # --------------------------------------------------------
+
+    def test_rejects_existing_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Do not overwrite existing reports by default."""
+
+        output_path = tmp_path / "existing.csv"
+        output_path.write_text("ORIGINAL CONTENT", encoding="utf-8")
+
+        original = output_path.read_bytes()
+
+        with pytest.raises(FileExistsError):
+            write_sequence_summary(sample_summaries, output_path)
+
+        assert output_path.read_bytes() == original
+
+    def test_overwrite_replaces_existing_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Allow explicit replacement of an existing report."""
+
+        output_path = tmp_path / "existing.csv"
+        output_path.write_text("ORIGINAL CONTENT", encoding="utf-8")
+
+        write_sequence_summary(
+            sample_summaries,
+            output_path,
+            overwrite=True,
+        )
+
+        with output_path.open(
+            mode="r",
+            encoding="utf-8",
+            newline="",
+        ) as handle:
+            rows = list(csv.DictReader(handle))
+
+        assert len(rows) == 2
+        assert rows[0]["sequence_id"] == "SEQ_A"
+
+    # --------------------------------------------------------
+    # Failure recovery
+    # --------------------------------------------------------
+
+    def test_failed_serialization_preserves_existing_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """A failed CSV write must preserve existing output."""
+
+        output_path = tmp_path / "existing.csv"
+        output_path.write_text("ORIGINAL CONTENT", encoding="utf-8")
+
+        original = output_path.read_bytes()
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.csv.DictWriter.writerow",
+            side_effect=OSError("Simulated CSV write failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated CSV write failure"):
+                write_sequence_summary(
+                    sample_summaries,
+                    output_path,
+                    overwrite=True,
+                )
+
+        assert output_path.read_bytes() == original
+
+    def test_failed_serialization_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Remove temporary files after a CSV write failure."""
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.csv.DictWriter.writerow",
+            side_effect=OSError("Simulated CSV write failure"),
+        ):
+            with pytest.raises(OSError):
+                write_sequence_summary(
+                    sample_summaries,
+                    tmp_path / "summary.csv",
+                )
+
+        assert list(tmp_path.glob(".summary_*.tmp")) == []
+
+    def test_failed_replacement_preserves_existing_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """A failed atomic replacement must preserve previous output."""
+
+        output_path = tmp_path / "existing.csv"
+        output_path.write_text("ORIGINAL CONTENT", encoding="utf-8")
+
+        original = output_path.read_bytes()
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.os.replace",
+            side_effect=OSError("Simulated replacement failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated replacement failure"):
+                write_sequence_summary(
+                    sample_summaries,
+                    output_path,
+                    overwrite=True,
+                )
+
+        assert output_path.read_bytes() == original
+
+    def test_failed_publication_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Remove temporary files when publication fails."""
+
+        with patch(
+            "influenza_phylogeny.sequences.fasta.os.link",
+            side_effect=OSError("Simulated publication failure"),
+        ):
+            with pytest.raises(OSError, match="Simulated publication failure"):
+                write_sequence_summary(
+                    sample_summaries,
+                    tmp_path / "summary.csv",
+                )
+
+        assert list(tmp_path.glob(".summary_*.tmp")) == []
+
+    def test_successful_write_cleans_temporary_file(
+        self,
+        tmp_path: Path,
+        sample_summaries: list[SequenceSummary],
+    ):
+        """Successful writes must leave no temporary files."""
+
+        write_sequence_summary(
+            sample_summaries,
+            tmp_path / "summary.csv",
+        )
+
+        assert list(tmp_path.glob(".summary_*.tmp")) == []
+
+# ============================================================
+# validate_sequences()
+# ============================================================
+
+class TestValidateSequences:
+    """Integration tests for biological sequence validation and normalization."""
+
+    # --------------------------------------------------------
+    # Valid nucleotide collections
+    # --------------------------------------------------------
+
+    def test_accepts_valid_dna_collection(self):
+        """Validate DNA sequences containing standard nucleotide residues."""
+
+        records = [
+            SeqRecord(Seq("ATGCTT"), id="SEQ_A"),
+            SeqRecord(Seq("GGCCAA"), id="SEQ_B"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert len(result) == 2
+        assert [record.id for record in result] == ["SEQ_A", "SEQ_B"]
+
+    def test_accepts_valid_rna_collection(self):
+        """Validate RNA sequences containing uracil instead of thymine."""
+
+        records = [
+            SeqRecord(Seq("AUGCUU"), id="SEQ_A"),
+            SeqRecord(Seq("GGCCAA"), id="SEQ_B"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert len(result) == 2
+        assert str(result[0].seq) == "AUGCUU"
+
+    def test_accepts_nucleotide_ambiguity_codes(self):
+        """Accept standard IUPAC nucleotide ambiguity symbols."""
+
+        records = [
+            SeqRecord(Seq("ACGTRYSWKMBDHVN"), id="SEQ_A"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert str(result[0].seq) == "ACGTRYSWKMBDHVN"
+
+    # --------------------------------------------------------
+    # Valid protein collections
+    # --------------------------------------------------------
+
+    def test_accepts_standard_protein_sequence(self):
+        """Accept sequences containing standard amino acids."""
+
+        records = [
+            SeqRecord(Seq("MKTIIALSYIFCLVFA"), id="PROTEIN_A"),
+        ]
+
+        result = validate_sequences(records, "protein")
+
+        assert str(result[0].seq) == "MKTIIALSYIFCLVFA"
+
+    def test_accepts_protein_ambiguity_and_special_residues(self):
+        """Accept B, J, Z, X, U, and O in protein sequences."""
+
+        records = [
+            SeqRecord(Seq("ACDEBJZXUO"), id="PROTEIN_A"),
+        ]
+
+        result = validate_sequences(records, "protein")
+
+        assert str(result[0].seq) == "ACDEBJZXUO"
+
+    # --------------------------------------------------------
+    # Normalization and preservation
+    # --------------------------------------------------------
+
+    def test_normalizes_lowercase_sequences(self):
+        """Convert lowercase residues to uppercase."""
+
+        records = [
+            SeqRecord(Seq("atgcnn"), id="SEQ_A"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert str(result[0].seq) == "ATGCNN"
+
+    def test_normalizes_mixed_case_sequences(self):
+        """Convert mixed-case residues to uppercase."""
+
+        records = [
+            SeqRecord(Seq("aTgCnN"), id="SEQ_A"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert str(result[0].seq) == "ATGCNN"
+
+    def test_preserves_original_records(self):
+        """Validation must not modify caller-owned records."""
+
+        records = [
+            SeqRecord(Seq("atgc"), id="SEQ_A"),
+            SeqRecord(Seq("ggcc"), id="SEQ_B"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert str(records[0].seq) == "atgc"
+        assert str(records[1].seq) == "ggcc"
+
+        assert str(result[0].seq) == "ATGC"
+        assert str(result[1].seq) == "GGCC"
+
+        assert result[0] is not records[0]
+        assert result[1] is not records[1]
+
+    def test_preserves_record_order(self):
+        """Return validated records in their original order."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_Z"),
+            SeqRecord(Seq("GGCC"), id="SEQ_A"),
+            SeqRecord(Seq("TTAA"), id="SEQ_M"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert [record.id for record in result] == [
+            "SEQ_Z",
+            "SEQ_A",
+            "SEQ_M",
+        ]
+
+    def test_preserves_metadata(self):
+        """Preserve sequence annotations during normalization."""
+
+        record = SeqRecord(
+            Seq("atgc"),
+            id="SEQ_A",
+            description="Synthetic influenza sequence",
+            annotations={"organism": "Influenza A virus"},
+        )
+
+        result = validate_sequences([record], "nucleotide")
+
+        assert result[0].description == record.description
+        assert result[0].annotations == record.annotations
+        assert result[0].annotations is not record.annotations
+
+    # --------------------------------------------------------
+    # Error propagation
+    # --------------------------------------------------------
+
+    def test_rejects_invalid_sequence_type(self):
+        """Reject unsupported sequence types before processing records."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="sequence_type"):
+            validate_sequences(
+                records,
+                "invalid",  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_rejects_empty_collection(self):
+        """Propagate structural validation errors."""
+
+        with pytest.raises(ValueError, match="At least one sequence"):
+            validate_sequences([], "nucleotide")
+
+    def test_rejects_duplicate_identifiers(self):
+        """Reject records with duplicate identifiers."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("GGCC"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="Duplicate sequence identifier"):
+            validate_sequences(records, "nucleotide")
+
+    def test_rejects_identifier_whitespace(self):
+        """Reject identifiers containing whitespace."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ A"),
+        ]
+
+        with pytest.raises(ValueError, match="containing whitespace"):
+            validate_sequences(records, "nucleotide")
+
+    def test_rejects_invalid_nucleotide_residues(self):
+        """Propagate nucleotide alphabet validation errors."""
+
+        records = [
+            SeqRecord(Seq("ATGC-123"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="invalid residues"):
+            validate_sequences(records, "nucleotide")
+
+    def test_rejects_invalid_protein_residues(self):
+        """Reject alignment gaps and stop symbols in protein inputs."""
+
+        records = [
+            SeqRecord(Seq("MKT-*"), id="PROTEIN_A"),
+        ]
+
+        with pytest.raises(ValueError, match="invalid residues"):
+            validate_sequences(records, "protein")
+
+    def test_rejects_mixed_t_u_within_sequence(self):
+        """Reject individual nucleotide sequences containing T and U."""
+
+        records = [
+            SeqRecord(Seq("ATGU"), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="both T and U"):
+            validate_sequences(records, "nucleotide")
+
+    def test_rejects_mixed_dna_rna_collection(self):
+        """Reject collections mixing DNA and RNA representations."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+            SeqRecord(Seq("AUGC"), id="SEQ_B"),
+        ]
+
+        with pytest.raises(ValueError, match="mixes DNA and RNA"):
+            validate_sequences(records, "nucleotide")
+
+    def test_rejects_empty_sequence(self):
+        """Reject records without sequence residues."""
+
+        records = [
+            SeqRecord(Seq(""), id="SEQ_A"),
+        ]
+
+        with pytest.raises(ValueError, match="missing or empty"):
+            validate_sequences(records, "nucleotide")
+
+    def test_accepts_single_record(self):
+        """Allow single-record validation without requiring phylogenetic sample size."""
+
+        records = [
+            SeqRecord(Seq("ATGC"), id="SEQ_A"),
+        ]
+
+        result = validate_sequences(records, "nucleotide")
+
+        assert len(result) == 1
+        assert result[0].id == "SEQ_A"
