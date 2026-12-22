@@ -214,9 +214,7 @@ def write_fasta(
     Raises
     ------
     ValueError
-        If the collection is empty, identifiers are missing, contain
-        whitespace, or are duplicated, or sequence content is missing
-        or empty.
+        If the sequence collection is empty.
     FileNotFoundError
         If the destination directory does not exist.
     FileExistsError
