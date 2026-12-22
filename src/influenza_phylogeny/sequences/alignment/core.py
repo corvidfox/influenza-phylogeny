@@ -1,37 +1,117 @@
-# sequences/alignment/core.py
-# RESPONSIBILITIES: Multiple sequence alignment (Wrapper)
-# Should NOT handle: Tree construction, plotting; Accessions and FASTA separate
+"""
+/sequences/alignment/core.py
 
-# DEPENDENCIES
-from pathlib import Path
+Public orchestration for backend-independent multiple sequence alignment.
+"""
+
+from collections.abc import Iterator, Sequence
 from typing import Literal, cast
-from collections.abc import Collection, Sequence
 
 from Bio.Align import MultipleSeqAlignment
 from Bio.SeqRecord import SeqRecord
 
-AlignmentBackend = Literal[
-    "pymuscle5",
-    "pyfamsa",
-]
+from .validation import validate_alignment
+
+AlignmentBackend = Literal["pymuscle5", "pyfamsa"]
+SequenceType = Literal["nucleotide", "protein"]
+
+
+def _validate_input_sequences(sequences: Sequence[SeqRecord]) -> None:
+    """Check basic input integrity before invoking an alignment backend."""
+    if not sequences:
+        raise ValueError("No sequences were provided for alignment.")
+
+    seen: set[str] = set()
+    for record in sequences:
+        identifier = record.id
+        residues = record.seq
+
+        if identifier is None or not identifier.strip():
+            raise ValueError("Original sequence contains a missing or empty identifier.")
+        if any(character.isspace() for character in identifier):
+            raise ValueError(f"Original sequence identifier contains whitespace: {identifier!r}.")
+        if identifier in seen:
+            raise ValueError(f"Duplicate original sequence identifier: {identifier!r}.")
+        seen.add(identifier)
+
+        if residues is None or len(residues) == 0:
+            raise ValueError(f"Original sequence {identifier!r} is empty or missing.")
+        if "-" in str(residues) or "." in str(residues):
+            raise ValueError(f"Original sequence {identifier!r} appears to contain alignment gaps.")
+
 
 def align_sequences(
     sequences: Sequence[SeqRecord],
-    sequence_type: Literal["nucleotide", "protein"],
+    sequence_type: SequenceType,
     backend: AlignmentBackend = "pyfamsa",
 ) -> MultipleSeqAlignment:
-    """Align biological sequences using the selected backend."""
-    # Perform multiple sequence alignment
-    # Input: Sequence records, MUSCLE configuration
-    # Output: MultipleSeqAlignment
+    """Align sequences with a selected backend and validate the result.
 
-    # Wrapper, not a re-implementation!
+    Parameters
+    ----------
+    sequences : Sequence[SeqRecord]
+        Original, unaligned records with unique, whitespace-free identifiers.
+    sequence_type : {"nucleotide", "protein"}
+        Type of biological sequences. Both current backends support proteins only.
+    backend : {"pymuscle5", "pyfamsa"}, default "pyfamsa"
+        Alignment implementation to use.
 
-    # Validate input
-    # Select backend 
-    # Execute alignment
-    # Validate output
-    # RETURN ALIGNMENT
+    Returns
+    -------
+    MultipleSeqAlignment
+        Validated alignment in input order, with original record metadata.
 
-    # Placeholder
-    raise NotImplementedError
+    Raises
+    ------
+    ValueError
+        If arguments or input records are invalid, or output fails validation.
+    ImportError
+        If the requested optional alignment backend is not installed.
+
+    Notes
+    -----
+    The backend determines gap placement; this function does not modify residues.
+    """
+    if sequence_type not in ("nucleotide", "protein"):
+        raise ValueError(f"Unsupported sequence type: {sequence_type!r}.")
+    if backend not in ("pymuscle5", "pyfamsa"):
+        raise ValueError(f"Unsupported alignment backend: {backend!r}.")
+    if sequence_type != "protein":
+        raise ValueError(
+            f"The {backend} backend supports protein alignment only. "
+            "No nucleotide alignment backend is configured."
+        )
+
+    _validate_input_sequences(sequences)
+
+    if backend == "pymuscle5":
+        from .backends.pymuscle5 import align
+    else:
+        from .backends.pyfamsa import align
+
+    alignment = align(sequences, sequence_type)
+    validate_alignment(alignment, sequences)
+
+    aligned_records = cast(Iterator[SeqRecord], iter(alignment))
+    aligned_by_id = {record.id: record for record in aligned_records}
+
+    # Reconstruct records in caller order without mutating input or backend output.
+    ordered: list[SeqRecord] = []
+
+    for original in sequences:
+        aligned = aligned_by_id[original.id]
+
+        aligned_sequence = aligned.seq
+
+        if aligned_sequence is None:
+            raise ValueError(
+                f"Aligned sequence {original.id!r} has no biological sequence."
+            )
+
+        restored = original[:]
+        restored.seq = aligned_sequence
+
+        ordered.append(restored)
+
+    return MultipleSeqAlignment(ordered)
+

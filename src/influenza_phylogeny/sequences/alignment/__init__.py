@@ -1,7 +1,9 @@
 """
 /sequences/alignment
 
-Sequence alignment utilities.
-
-Provides tools for multiple sequence alignment.
+Multiple sequence alignment interfaces and implementations.
 """
+
+from .core import align_sequences
+
+__all__ = ["align_sequences"]
