@@ -1,5 +1,5 @@
 """
-Unit tests for influenza_phylogeny.sequences.accessions
+Unit tests for influenza_phylogeny.sequences.accessions.
 
 Tests are organized by function as the module is developed.
 """
