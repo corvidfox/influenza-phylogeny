@@ -7,6 +7,7 @@ Provides tools for accession metadata handling, NCBI Entrez retrieval,
 FASTA processing, and multiple sequence alignment.
 """
 
+# Accession metadata and NCBI retrieval
 from .accessions import (
     ACCESSION_CSV_COLUMNS,
     create_accession_template,
@@ -15,10 +16,33 @@ from .accessions import (
     validate_accessions,
 )
 
+# FASTA I/O, validation, and diagnostics
+from .fasta import (
+    SEQUENCE_SUMMARY_COLUMNS,
+    SequenceSummary,
+    read_fasta,
+    write_fasta,
+    validate_sequences,
+    summarize_sequences,
+    write_sequence_summary,
+)
+
 __all__ = [
+    # Accession utilities
     "ACCESSION_CSV_COLUMNS",
     "create_accession_template",
     "fetch_sequences",
     "read_accession_csv",
     "validate_accessions",
+    
+    # FASTA utilities
+    "read_fasta",
+    "write_fasta",
+    "validate_sequences",
+
+    # Sequence diagnostics
+    "SequenceSummary",
+    "SEQUENCE_SUMMARY_COLUMNS",
+    "summarize_sequences",
+    "write_sequence_summary",
 ]
