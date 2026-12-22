@@ -10,23 +10,27 @@ from collections.abc import Collection, Sequence
 from Bio.Align import MultipleSeqAlignment
 from Bio.SeqRecord import SeqRecord
 
+AlignmentBackend = Literal[
+    "pymuscle5",
+    "pyfamsa",
+]
+
 def align_sequences(
     sequences: Sequence[SeqRecord],
     sequence_type: Literal["nucleotide", "protein"],
-    backend: Literal["pymuscle5", "muscle_cli"] = "pymuscle5", # stretch goal -- allow either, but building for pymuscle5 at first
-    muscle_executable: str | Path = "muscle",
+    backend: AlignmentBackend = "pyfamsa",
 ) -> MultipleSeqAlignment:
+    """Align biological sequences using the selected backend."""
     # Perform multiple sequence alignment
     # Input: Sequence records, MUSCLE configuration
     # Output: MultipleSeqAlignment
 
     # Wrapper, not a re-implementation!
 
-    # PREPARE MUSCLE-COMPATIBLE INPUT
-    # EXECUTE THE ALIGNMENT
-    # DETECT EXECUTION FAILURES
-    # PARSE THE RESULTING ALIGNMENT
-    # VERIFY THAT THE EXPECTED SEQUENCES ARE REPRESENTED
+    # Validate input
+    # Select backend 
+    # Execute alignment
+    # Validate output
     # RETURN ALIGNMENT
 
     # Placeholder
@@ -34,7 +38,7 @@ def align_sequences(
 
 def validate_alignment(
     alignment: MultipleSeqAlignment,
-    expected_ids: Collection[str],
+    original_sequences: Sequence[SeqRecord],
 ) -> MultipleSeqAlignment:
     # Verify output from MUSCLE is suitable for downstream analyses
     # Input: MultipleSeqAlignment, list of expected IDs
@@ -45,21 +49,31 @@ def validate_alignment(
     # NO UNEXPECTED RECORDS INTRODUCED
     # NO RECORDS LOST
     # ALIGNMENT IS NONEMPTY
+    # ALIGNMENT INTRODUCES GAPS, NOT SILENTLY ALTER UNDERLYING STRUCTURE
 
     # Placeholder
     raise NotImplementedError
 
+def _align_pyfamsa(
+    sequences: Sequence[SeqRecord],
+    sequence_type: Literal["nucleotide", "protein"],
+) -> MultipleSeqAlignment:
+    """Run alignment using the pyfamsa Python bindings."""
+
+    # Standardize for pyfamsa input...
+    # Run pyfamsa
+    # Clean up/standardize the output and return
+
+    raise NotImplementedError
 
 def _align_pymuscle5(
     sequences: Sequence[SeqRecord],
+    sequence_type: Literal["nucleotide", "protein"],
 ) -> MultipleSeqAlignment:
     """Run alignment using the pymuscle5 Python bindings."""
-    raise NotImplementedError
 
-# STRETCH GOAL FUNCTION~~~
-def _align_muscle_cli(
-    sequences: Sequence[SeqRecord],
-    executable: str | Path,
-) -> MultipleSeqAlignment:
-    """Run alignment using an external MUSCLE executable."""
+    # Standardize for pymuscle5 input...
+    # Run pyfamsa
+    # Clean up/standardize the output and return
+
     raise NotImplementedError
