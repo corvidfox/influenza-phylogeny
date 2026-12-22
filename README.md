@@ -16,6 +16,10 @@ Current goals/priorities:
     - I think I'll keep pyMUSCLE5 to keep the original design intact, but have multiple possible aligner tools for flexibility
         - This requires an outside "wrapper", and method-specific helper functions
     - pyMUSCLE5 is also hardcoded to only do protein alignment
+    - Implemented pyMUSCLE5 (to keep existing process from original project) with pyFAMSA
+    - Also considering adding [`kalign-python`](https://github.com/TimoLassmann/kalign), [abPOA](https://github.com/yangao07/abPOA), `biotite` for it's [`align_multiple()`](https://www.biotite-python.org/latest/apidoc/biotite.sequence.align.align_multiple.html), or [scikit-bio](https://scikit.bio/docs/latest/alignment.html) alignment functions.
+        - Current plan is kalign+biotite.
+        - Nevermind, Kalign does not work on windows systems. Which is an interesting limitation.
 
 # NOTES
 - I'm going to try and have some sort of caching system in place for potentially larger NCBI fetches. I've had so many times where I've had a large data task running, only to hit a "There was an error with item ##,###" and I lost all the previous work since it just quit out. This should reduce some frustration if there are errors, especially as the NCBI API isn't in my control.
