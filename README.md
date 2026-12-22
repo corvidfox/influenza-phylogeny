@@ -15,7 +15,7 @@ Current goals/priorities:
     - I'll need to decide what to do here -- use MUSCLES through my own CLI wrapper, or shift to FAMSA (which is a different method, and thus may have different considerations)
     - I think I'll keep pyMUSCLE5 to keep the original design intact, but have multiple possible aligner tools for flexibility
         - This requires an outside "wrapper", and method-specific helper functions
-
+    - pyMUSCLE5 is also hardcoded to only do protein alignment
 
 # NOTES
 - I'm going to try and have some sort of caching system in place for potentially larger NCBI fetches. I've had so many times where I've had a large data task running, only to hit a "There was an error with item ##,###" and I lost all the previous work since it just quit out. This should reduce some frustration if there are errors, especially as the NCBI API isn't in my control.
