@@ -27,6 +27,12 @@ from .fasta import (
     write_sequence_summary,
 )
 
+# Multiple Sequence Alignment
+from .alignment import (
+    align_sequences,
+    validate_alignment
+    )
+
 __all__ = [
     # Accession utilities
     "ACCESSION_CSV_COLUMNS",
@@ -45,4 +51,8 @@ __all__ = [
     "SEQUENCE_SUMMARY_COLUMNS",
     "summarize_sequences",
     "write_sequence_summary",
+
+    # Sequence Alignment
+    "align_sequences",
+    "validate_alignment",
 ]
