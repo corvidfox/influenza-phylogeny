@@ -12,11 +12,11 @@ from Bio.SeqRecord import SeqRecord
 
 from .validation import validate_alignment
 
-AlignmentBackend = Literal["pymuscle5", "pyfamsa", "skbio"]
+AlignmentBackend = Literal["pymuscle5", "pyfamsa", "skbio", "biotite"]
 SequenceType = Literal["nucleotide", "protein"]
 
-PROTEIN_BACKENDS = Literal["pymuscle5", "pyfamsa", "skbio"]
-NUCLEOTIDE_BACKENDS = Literal["skbio"]
+PROTEIN_BACKENDS = Literal["pymuscle5", "pyfamsa", "skbio", "biotite"]
+NUCLEOTIDE_BACKENDS = Literal["skbio", "biotite"]
 
 
 def _validate_input_sequences(sequences: Sequence[SeqRecord]) -> None:
@@ -60,7 +60,8 @@ def align_sequences(
         only.
     backend : {"pymuscle5", "pyfamsa", "skbio"}, default "skbio"
         Alignment implementation to use. The aligners "pyMUSCLE5" and "pyFAMSA"
-        are protein-only. The aligner "skbio" can process protein or nucleotide.
+        are protein-only. The aligners "skbio" and "biotite" can process 
+        protein or nucleotide.
 
     Returns
     -------
@@ -104,6 +105,8 @@ def align_sequences(
             from .backends.pyfamsa import align
         case "skbio":
             from .backends.skbio import align
+        case "biotite":
+            from .backends.biotite import align
         case _: # Default fall back
             raise ValueError(f"Unsupported alignment backend: {backend!r}.")
 

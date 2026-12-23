@@ -42,7 +42,7 @@ def alignment_records(
 class TestAlignmentIntegration:
     """Verify real alignment execution through the public interface."""
 
-    @pytest.mark.parametrize("backend", ["pymuscle5", "pyfamsa", "skbio"])
+    @pytest.mark.parametrize("backend", ["pymuscle5", "pyfamsa", "skbio", "biotite"])
     def test_real_protein_alignment(self, backend: str):
         """Execute real protein alignment and verify biological integrity."""
 
@@ -63,6 +63,10 @@ class TestAlignmentIntegration:
         assert validate_alignment(alignment, originals) is alignment
 
     @pytest.mark.parametrize(
+        "backend",
+        ["skbio", "biotite"],
+    )
+    @pytest.mark.parametrize(
         "sequences",
         [
             ("ACGTTACG", "ACGTACG", "ACGTCACG"),
@@ -71,11 +75,12 @@ class TestAlignmentIntegration:
     )
     def test_real_nucleotide_alignment(
         self,
+        backend: str,
         sequences: tuple[str, str, str],
     ):
-        """Execute real DNA and RNA alignments through the public interface."""
+        """Execute real DNA and RNA alignments through supported backends."""
 
-        pytest.importorskip("skbio")
+        pytest.importorskip(backend)
 
         originals = [
             make_record(sequence, f"SEQ_{i}")
@@ -85,7 +90,7 @@ class TestAlignmentIntegration:
         alignment = align_sequences(
             originals,
             sequence_type="nucleotide",
-            backend="skbio",
+            backend=cast(AlignmentBackend, backend),
         )
 
         aligned_records = alignment_records(alignment)
@@ -98,10 +103,18 @@ class TestAlignmentIntegration:
 
         assert validate_alignment(alignment, originals) is alignment
 
-    def test_rejects_mixed_nucleotide_alphabets(self):
-        """Reject mixed DNA and RNA alphabets through the public interface."""
 
-        pytest.importorskip("skbio")
+    @pytest.mark.parametrize(
+        "backend",
+        ["skbio", "biotite"],
+    )
+    def test_rejects_mixed_nucleotide_alphabets(
+        self,
+        backend: str,
+    ):
+        """Reject mixed DNA and RNA alphabets in nucleotide-capable backends."""
+
+        pytest.importorskip(backend)
 
         originals = [
             make_record("ACGTTACG", "SEQ_A"),
@@ -112,5 +125,5 @@ class TestAlignmentIntegration:
             align_sequences(
                 originals,
                 sequence_type="nucleotide",
-                backend="skbio",
+                backend=cast(AlignmentBackend, backend),
             )

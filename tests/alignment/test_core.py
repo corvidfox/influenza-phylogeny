@@ -7,7 +7,7 @@ occurs, and that metadata and ordering are maintained for reproducibility.
 """
 
 from collections.abc import Iterator, Sequence
-from typing import cast
+from typing import cast, Literal
 
 import pytest
 from Bio.Align import MultipleSeqAlignment
@@ -23,6 +23,7 @@ from influenza_phylogeny.sequences.alignment.backends import (
     pyfamsa, 
     pymuscle5, 
     skbio,
+    biotite
     )
 
 
@@ -91,7 +92,7 @@ class TestInputValidation:
 
     @pytest.mark.parametrize("backend", ["pymuscle5", "pyfamsa"])
     def test_rejects_nucleotide_alignment(self, backend: str):
-        """Reject nucleotide alignment for both protein-only backends."""
+        """Reject nucleotide requests for protein-only alignment backends."""
         with pytest.raises(ValueError, match="protein alignment only"):
             align_sequences([make_record("ATGC", "A")], "nucleotide", cast("AlignmentBackend", backend))
 
@@ -101,7 +102,7 @@ class TestBackendSelection:
 
     @pytest.mark.parametrize(
         "backend_name",
-        ["pymuscle5", "pyfamsa", "skbio"],
+        ["pymuscle5", "pyfamsa", "skbio", "biotite"],
     )
     def test_selects_backend(
         self,
@@ -134,6 +135,7 @@ class TestBackendSelection:
             "pymuscle5": pymuscle5,
             "pyfamsa": pyfamsa,
             "skbio": skbio,
+            "biotite": biotite,
         }
 
         monkeypatch.setattr(
@@ -155,18 +157,55 @@ class TestBackendSelection:
             for record in alignment_records(result)
         ] == ["MKTII", "MK-II"]
 
-    def test_defaults_to_skbio(self, monkeypatch: pytest.MonkeyPatch):
-        """Select skbio when no backend is specified."""
-        called: list[bool] = []
+    @pytest.mark.parametrize(
+        "sequence_type,sequences",
+        [
+            ("protein", ("MKTII", "MKTLI")),
+            ("nucleotide", ("ACGTTACG", "ACGTCACG")),
+        ],
+    )
+    def test_defaults_to_skbio(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        sequence_type: str,
+        sequences: tuple[str, str],
+    ):
+        """Use scikit-bio by default for protein and nucleotide alignment."""
 
-        def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
-            called.append(True)
-            return make_alignment(make_record("MKT", "A"))
+        calls: list[str] = []
+
+        def fake_align(
+            records: Sequence[SeqRecord],
+            requested_type: str,
+        ) -> MultipleSeqAlignment:
+            """Return a controlled alignment from the default backend."""
+
+            calls.append(requested_type)
+
+            return make_alignment(
+                make_record(sequences[0], "A"),
+                make_record(sequences[1], "B"),
+            )
 
         monkeypatch.setattr(skbio, "align", fake_align)
-        align_sequences([make_record("MKT", "A")], "protein")
-        assert called == [True]
 
+        originals = [
+            make_record(sequences[0], "A"),
+            make_record(sequences[1], "B"),
+        ]
+
+        alignment = align_sequences(
+            originals,
+            cast(Literal["nucleotide", "protein"], sequence_type),
+        )
+
+        assert calls == [sequence_type]
+        assert validate_alignment(alignment, originals) is alignment
+
+    @pytest.mark.parametrize(
+        "backend_name",
+        ["skbio", "biotite"],
+    )
     @pytest.mark.parametrize(
         "sequences",
         [
@@ -174,16 +213,13 @@ class TestBackendSelection:
             ("ACGUUACG", "ACGUACG"),
         ],
     )
-    def test_executes_skbio_nucleotide_alignment(
+    def test_executes_nucleotide_backend(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        backend_name: str,
         sequences: tuple[str, str],
     ):
-        """Execute explicitly selected scikit-bio nucleotide alignment."""
-
-        from influenza_phylogeny.sequences.alignment.backends import (
-            skbio as backend,
-        )
+        """Execute explicitly selected nucleotide-compatible backends."""
 
         originals = [
             make_record(sequence, f"SEQ_{i}")
@@ -202,15 +238,27 @@ class TestBackendSelection:
 
             return make_alignment(
                 make_record(sequences[0], "SEQ_0"),
-                make_record(sequences[1][:4] + "-" + sequences[1][4:], "SEQ_1"),
+                make_record(
+                    sequences[1][:4] + "-" + sequences[1][4:],
+                    "SEQ_1",
+                ),
             )
 
-        monkeypatch.setattr(backend, "align", fake_align)
+        backends = {
+            "skbio": skbio,
+            "biotite": biotite,
+        }
+
+        monkeypatch.setattr(
+            backends[backend_name],
+            "align",
+            fake_align,
+        )
 
         alignment = align_sequences(
             originals,
             sequence_type="nucleotide",
-            backend="skbio",
+            backend=cast(AlignmentBackend, backend_name),
         )
 
         assert calls == ["nucleotide"]
