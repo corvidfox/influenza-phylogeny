@@ -4,6 +4,7 @@ Unit tests for influenza_phylogeny.sequences.cache.
 Tests cover deterministic cache paths, atomic FASTA persistence,
 cache integrity, and recovery from failed filesystem operations.
 """
+# pyright: reportPrivateUsage=false
 
 import hashlib
 import os

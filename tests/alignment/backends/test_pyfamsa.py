@@ -3,6 +3,7 @@ Unit tests for influenza_phylogeny.sequences.alignment.backends.pyfamsa.
 
 Tests the pyFAMSA protein alignment adapter.
 """
+# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 

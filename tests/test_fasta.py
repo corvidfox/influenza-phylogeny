@@ -4,6 +4,7 @@ Unit tests for influenza_phylogeny.sequences.fasta.
 Tests cover FASTA parsing, file validation, record ordering,
 and preservation of sequence content.
 """
+# pyright: reportPrivateUsage=false
 
 import pytest
 import os
@@ -756,7 +757,7 @@ class TestValidateRecordStructure:
 
         with pytest.raises(TypeError, match="must be a SeqRecord"):
             _validate_record_structure(
-                records,  # pyright: ignore[reportUnknownArgumentType]
+                records,   # pyright: ignore[reportArgumentType]
             )
 
     @pytest.mark.parametrize(
