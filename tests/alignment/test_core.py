@@ -14,8 +14,16 @@ from Bio.Align import MultipleSeqAlignment
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from influenza_phylogeny.sequences.alignment.core import AlignmentBackend, align_sequences
-from influenza_phylogeny.sequences.alignment.backends import pyfamsa, pymuscle5
+from influenza_phylogeny.sequences.alignment.core import (
+    AlignmentBackend, 
+    align_sequences, 
+    validate_alignment
+    )
+from influenza_phylogeny.sequences.alignment.backends import (
+    pyfamsa, 
+    pymuscle5, 
+    skbio,
+    )
 
 
 def make_record(sequence: str, identifier: str, description: str = "original") -> SeqRecord:
@@ -91,33 +99,122 @@ class TestInputValidation:
 class TestBackendSelection:
     """Verify the requested backend is called with the correct arguments."""
 
-    @pytest.mark.parametrize("backend_name", ["pymuscle5", "pyfamsa"])
-    def test_selects_backend(self, monkeypatch: pytest.MonkeyPatch, backend_name: str):
+    @pytest.mark.parametrize(
+        "backend_name",
+        ["pymuscle5", "pyfamsa", "skbio"],
+    )
+    def test_selects_backend(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        backend_name: str,
+    ):
         """Call only the selected backend with original records and protein type."""
-        originals = [make_record("MKTII", "A"), make_record("MKII", "B")]
+
+        originals = [
+            make_record("MKTII", "A"),
+            make_record("MKII", "B"),
+        ]
+
         calls: list[tuple[Sequence[SeqRecord], str]] = []
 
-        def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
+        def fake_align(
+            records: Sequence[SeqRecord],
+            sequence_type: str,
+        ) -> MultipleSeqAlignment:
+            """Return a controlled protein alignment."""
+
             calls.append((records, sequence_type))
-            return make_alignment(make_record("MKTII", "A"), make_record("MK-II", "B"))
 
-        target = pymuscle5 if backend_name == "pymuscle5" else pyfamsa
-        monkeypatch.setattr(target, "align", fake_align)
-        result = align_sequences(originals, "protein", cast("AlignmentBackend", backend_name))
+            return make_alignment(
+                make_record("MKTII", "A"),
+                make_record("MK-II", "B"),
+            )
+
+        backends = {
+            "pymuscle5": pymuscle5,
+            "pyfamsa": pyfamsa,
+            "skbio": skbio,
+        }
+
+        monkeypatch.setattr(
+            backends[backend_name],
+            "align",
+            fake_align,
+        )
+
+        result = align_sequences(
+            originals,
+            "protein",
+            cast("AlignmentBackend", backend_name),
+        )
+
         assert calls == [(originals, "protein")]
-        assert [str(r.seq) for r in alignment_records(result)] == ["MKTII", "MK-II"]
 
-    def test_defaults_to_pyfamsa(self, monkeypatch: pytest.MonkeyPatch):
-        """Select PyFAMSA when no backend is specified."""
+        assert [
+            str(record.seq)
+            for record in alignment_records(result)
+        ] == ["MKTII", "MK-II"]
+
+    def test_defaults_to_skbio(self, monkeypatch: pytest.MonkeyPatch):
+        """Select skbio when no backend is specified."""
         called: list[bool] = []
 
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             called.append(True)
             return make_alignment(make_record("MKT", "A"))
 
-        monkeypatch.setattr(pyfamsa, "align", fake_align)
+        monkeypatch.setattr(skbio, "align", fake_align)
         align_sequences([make_record("MKT", "A")], "protein")
         assert called == [True]
+
+    @pytest.mark.parametrize(
+        "sequences",
+        [
+            ("ACGTTACG", "ACGTACG"),
+            ("ACGUUACG", "ACGUACG"),
+        ],
+    )
+    def test_executes_skbio_nucleotide_alignment(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        sequences: tuple[str, str],
+    ):
+        """Execute explicitly selected scikit-bio nucleotide alignment."""
+
+        from influenza_phylogeny.sequences.alignment.backends import (
+            skbio as backend,
+        )
+
+        originals = [
+            make_record(sequence, f"SEQ_{i}")
+            for i, sequence in enumerate(sequences)
+        ]
+
+        calls: list[str] = []
+
+        def fake_align(
+            records: Sequence[SeqRecord],
+            sequence_type: str,
+        ) -> MultipleSeqAlignment:
+            """Return a controlled nucleotide alignment."""
+
+            calls.append(sequence_type)
+
+            return make_alignment(
+                make_record(sequences[0], "SEQ_0"),
+                make_record(sequences[1][:4] + "-" + sequences[1][4:], "SEQ_1"),
+            )
+
+        monkeypatch.setattr(backend, "align", fake_align)
+
+        alignment = align_sequences(
+            originals,
+            sequence_type="nucleotide",
+            backend="skbio",
+        )
+
+        assert calls == ["nucleotide"]
+        assert validate_alignment(alignment, originals) is alignment
 
 
 class TestOutputHandling:
@@ -130,7 +227,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return make_alignment(make_record("MK-II", "B", "backend"), make_record("MKTII", "A", "backend"))
 
-        monkeypatch.setattr(pyfamsa, "align", fake_align)
+        monkeypatch.setattr(skbio, "align", fake_align)
         result = align_sequences(originals, "protein")
         assert [(r.id, str(r.seq), r.description) for r in alignment_records(result)] == [
             ("A", "MKTII", "first"), ("B", "MK-II", "second")
@@ -149,7 +246,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return outputs[invalid]
 
-        monkeypatch.setattr(pyfamsa, "align", fake_align)
+        monkeypatch.setattr(skbio, "align", fake_align)
         with pytest.raises(ValueError, match="missing expected|does not preserve|unexpected sequences"):
             align_sequences(originals, "protein")
 
@@ -161,7 +258,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return make_alignment(make_record("MKTII", "A"), make_record("MK-II", "B"))
 
-        monkeypatch.setattr(pyfamsa, "align", fake_align)
+        monkeypatch.setattr(skbio, "align", fake_align)
         result = align_sequences(originals, "protein")
         assert [(r.id, str(r.seq), r.description) for r in originals] == before
         assert all(a is not b for a, b in zip(alignment_records(result), originals, strict=True))

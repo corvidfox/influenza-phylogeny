@@ -5,15 +5,18 @@ Public orchestration for backend-independent multiple sequence alignment.
 """
 
 from collections.abc import Iterator, Sequence
-from typing import Literal, cast
+from typing import Literal, get_args, cast
 
 from Bio.Align import MultipleSeqAlignment
 from Bio.SeqRecord import SeqRecord
 
 from .validation import validate_alignment
 
-AlignmentBackend = Literal["pymuscle5", "pyfamsa"]
+AlignmentBackend = Literal["pymuscle5", "pyfamsa", "skbio"]
 SequenceType = Literal["nucleotide", "protein"]
+
+PROTEIN_BACKENDS = Literal["pymuscle5", "pyfamsa", "skbio"]
+NUCLEOTIDE_BACKENDS = Literal["skbio"]
 
 
 def _validate_input_sequences(sequences: Sequence[SeqRecord]) -> None:
@@ -43,7 +46,7 @@ def _validate_input_sequences(sequences: Sequence[SeqRecord]) -> None:
 def align_sequences(
     sequences: Sequence[SeqRecord],
     sequence_type: SequenceType,
-    backend: AlignmentBackend = "pyfamsa",
+    backend: AlignmentBackend = "skbio",
 ) -> MultipleSeqAlignment:
     """Align sequences with a selected backend and validate the result.
 
@@ -52,9 +55,12 @@ def align_sequences(
     sequences : Sequence[SeqRecord]
         Original, unaligned records with unique, whitespace-free identifiers.
     sequence_type : {"nucleotide", "protein"}
-        Type of biological sequences. Both current backends support proteins only.
-    backend : {"pymuscle5", "pyfamsa"}, default "pyfamsa"
-        Alignment implementation to use.
+        Type of biological sequences. The scikit-bio backend supports both
+        nucleotide and protein alignment; the other backends support proteins 
+        only.
+    backend : {"pymuscle5", "pyfamsa", "skbio"}, default "skbio"
+        Alignment implementation to use. The aligners "pyMUSCLE5" and "pyFAMSA"
+        are protein-only. The aligner "skbio" can process protein or nucleotide.
 
     Returns
     -------
@@ -74,20 +80,32 @@ def align_sequences(
     """
     if sequence_type not in ("nucleotide", "protein"):
         raise ValueError(f"Unsupported sequence type: {sequence_type!r}.")
-    if backend not in ("pymuscle5", "pyfamsa"):
-        raise ValueError(f"Unsupported alignment backend: {backend!r}.")
-    if sequence_type != "protein":
-        raise ValueError(
-            f"The {backend} backend supports protein alignment only. "
-            "No nucleotide alignment backend is configured."
-        )
 
     _validate_input_sequences(sequences)
 
-    if backend == "pymuscle5":
-        from .backends.pymuscle5 import align
-    else:
-        from .backends.pyfamsa import align
+    match backend:
+        case "pymuscle5":
+            if sequence_type != "protein":
+                raise ValueError(
+                    f"The `{backend}` backend supports protein alignment only. "
+                    "Use a configured nucleotide alignment backend: "
+                    f"`{"`, `".join(get_args(NUCLEOTIDE_BACKENDS))}`."
+                )
+            
+            from .backends.pymuscle5 import align
+        case "pyfamsa":
+            if sequence_type != "protein":
+                raise ValueError(
+                    f"The `{backend}` backend supports protein alignment only. "
+                    "Use a configured nucleotide alignment backend: "
+                    f"`{"`, `".join(get_args(NUCLEOTIDE_BACKENDS))}`."
+                )
+            
+            from .backends.pyfamsa import align
+        case "skbio":
+            from .backends.skbio import align
+        case _: # Default fall back
+            raise ValueError(f"Unsupported alignment backend: {backend!r}.")
 
     alignment = align(sequences, sequence_type)
     validate_alignment(alignment, sequences)
@@ -114,4 +132,3 @@ def align_sequences(
         ordered.append(restored)
 
     return MultipleSeqAlignment(ordered)
-
