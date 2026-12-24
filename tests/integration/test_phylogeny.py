@@ -14,6 +14,7 @@ checking intact for the rest of this module.
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Literal, cast
 
 import pytest
@@ -26,6 +27,7 @@ from influenza_phylogeny.sequences.alignment import align_sequences
 from influenza_phylogeny.sequences.alignment.core import AlignmentBackend
 from influenza_phylogeny.sequences.alignment.validation import validate_alignment
 from influenza_phylogeny.phylogeny.construction import construct_tree
+from influenza_phylogeny.phylogeny.io import read_tree, write_tree
 from influenza_phylogeny.phylogeny.validation import validate_tree
 
 
@@ -98,6 +100,46 @@ class TestPhylogenyIntegration:
         assert isinstance(tree, Tree)
         assert sorted(tip.name for tip in tree.get_terminals()) == sorted(record.id for record in originals) # pyright: ignore[reportArgumentType, reportUnknownVariableType, reportUnknownArgumentType, reportUnknownMemberType]
         assert [(record.id, str(record.seq)) for record in alignment_records(alignment)] == before
+        assert validate_tree(
+            tree,
+            expected_ids=[record.id for record in originals], # pyright: ignore[reportArgumentType]
+        ) is tree
+
+
+@pytest.mark.integration
+class TestPhylogenyIOIntegration:
+    """Verify real alignment, inference, serialization, and reloading."""
+
+    @pytest.mark.parametrize("backend", ["skbio", "biotite"])
+    @pytest.mark.parametrize("method", ["nj", "upgma"])
+    def test_alignment_tree_newick_round_trip(
+        self,
+        tmp_path: Path,
+        backend: str,
+        method: Literal["nj", "upgma"],
+    ):
+        """Round-trip an inferred tree through Newick without losing leaf identities."""
+        pytest.importorskip(backend)
+        originals = [
+            make_record("ACGTTACG", "SEQ_A"),
+            make_record("ACGTACG", "SEQ_B"),
+            make_record("ACGTCACG", "SEQ_C"),
+        ]
+        alignment = align_sequences(
+            originals, sequence_type="nucleotide", backend=cast(AlignmentBackend, backend)
+        )
+        assert validate_alignment(alignment, originals) is alignment
+        tree = construct_tree(alignment, method=method)
+        expected_ids = [record.id for record in originals]
+        assert validate_tree(tree, expected_ids=expected_ids) is tree # pyright: ignore[reportArgumentType]
+
+        path = tmp_path / "inferred.nwk"
+        assert write_tree(tree, path) == path
+        reloaded = read_tree(path, expected_ids=expected_ids) # pyright: ignore[reportArgumentType]
+
+        assert isinstance(reloaded, Tree)
+        assert {tip.name for tip in reloaded.get_terminals()} == set(expected_ids) # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        assert len(reloaded.get_terminals()) == len(tree.get_terminals()) # pyright: ignore[reportUnknownArgumentType]
         assert validate_tree(
             tree,
             expected_ids=[record.id for record in originals], # pyright: ignore[reportArgumentType]
