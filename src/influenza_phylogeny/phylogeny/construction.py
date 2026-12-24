@@ -102,8 +102,11 @@ def construct_tree(
 
     _validate_tree_alignment(alignment)
 
-    # Biopython's tree-construction methods have incomplete type annotations.
-    # Their return types are recognized, but Pylance flags the method interfaces.
+    # Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
+    # with incomplete/partially unknown upstream type annotations (producing
+    # "partially unknown" errors under Pylance strict mode). Targeted
+    # `# pyright: ignore[...]` suppressions are used below to keep strict
+    # checking intact for the rest of this module.
 
     calculator = DistanceCalculator("identity")
     distance_matrix = calculator.get_distance(alignment) # pyright: ignore[reportUnknownMemberType]
