@@ -1,7 +1,10 @@
 """
 Optional live integration tests for NCBI Entrez retrieval.
 
-These tests require network access and an NCBI_EMAIL environment variable.
+Requires network access and environment variables:
+    RUN_NCBI_TESTS=1
+    NCBI_EMAIL
+
 They are skipped unless explicitly enabled.
 """
 
