@@ -31,7 +31,7 @@ from influenza_phylogeny.sequences.accessions import (
 def original_csv_dir() -> Path:
     """Return the directory containing original coursework CSV fixtures."""
 
-    return Path(__file__).resolve().parent / "fixtures"
+    return Path(__file__).resolve().parent.parent / "fixtures"
 
 # Helper for tests on fetch_sequence()
 def make_sequence_record(
