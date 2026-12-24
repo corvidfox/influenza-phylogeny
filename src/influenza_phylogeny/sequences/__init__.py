@@ -27,6 +27,16 @@ from .fasta import (
     write_sequence_summary,
 )
 
+# Metadata utilities
+from .metadata import (
+    reconcile_metadata,
+    enrich_metadata,
+    write_metadata_csv,
+    read_metadata_csv,
+    apply_review_csv,
+    fetch_ncbi_metadata,
+)
+
 # Multiple Sequence Alignment
 from .alignment import (
     align_sequences,
@@ -51,6 +61,14 @@ __all__ = [
     "SEQUENCE_SUMMARY_COLUMNS",
     "summarize_sequences",
     "write_sequence_summary",
+
+    # Metadata utilities
+    "reconcile_metadata",
+    "enrich_metadata",
+    "write_metadata_csv",
+    "read_metadata_csv",
+    "apply_review_csv",
+    "fetch_ncbi_metadata",
 
     # Sequence Alignment
     "align_sequences",
