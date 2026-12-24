@@ -24,6 +24,7 @@ from influenza_phylogeny.sequences.alignment import align_sequences
 from influenza_phylogeny.sequences.alignment.core import AlignmentBackend
 from influenza_phylogeny.sequences.alignment.validation import validate_alignment
 from influenza_phylogeny.phylogeny.construction import construct_tree
+from influenza_phylogeny.phylogeny.validation import validate_tree
 
 
 def make_record(sequence: str, identifier: str) -> SeqRecord:
@@ -61,6 +62,10 @@ class TestPhylogenyIntegration:
         assert isinstance(tree, Tree)
         assert sorted(tip.name for tip in tree.get_terminals()) == sorted(record.id for record in originals) # pyright: ignore[reportArgumentType, reportUnknownVariableType, reportUnknownArgumentType, reportUnknownMemberType]
         assert [(record.id, str(record.seq)) for record in alignment_records(alignment)] == before
+        assert validate_tree(
+            tree,
+            expected_ids=[record.id for record in originals], # pyright: ignore[reportArgumentType]
+        ) is tree
 
     @pytest.mark.parametrize("backend", ["skbio", "biotite"])
     @pytest.mark.parametrize("method", ["nj", "upgma"])
@@ -91,4 +96,8 @@ class TestPhylogenyIntegration:
         assert isinstance(tree, Tree)
         assert sorted(tip.name for tip in tree.get_terminals()) == sorted(record.id for record in originals) # pyright: ignore[reportArgumentType, reportUnknownVariableType, reportUnknownArgumentType, reportUnknownMemberType]
         assert [(record.id, str(record.seq)) for record in alignment_records(alignment)] == before
+        assert validate_tree(
+            tree,
+            expected_ids=[record.id for record in originals], # pyright: ignore[reportArgumentType]
+        ) is tree
 
