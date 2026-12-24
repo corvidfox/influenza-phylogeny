@@ -246,6 +246,7 @@ def apply_review_csv(
         raise ValueError(f"Review CSV is missing {len(set(expected) - set(choices))} conflicts.")
     return reconcile_metadata(user_records, external_records, policy="review", decisions=choices)
 
+
 def fetch_ncbi_metadata(
     accessions: Sequence[str],
     email: str,
@@ -311,6 +312,7 @@ def fetch_ncbi_metadata(
                         dict[str, list[str]],
                         feature.qualifiers, # pyright: ignore[reportUnknownMemberType]
                     )
+
                     qualifiers = {
                         key: [str(value) for value in values]
                         for key, values in source_qualifiers.items()
