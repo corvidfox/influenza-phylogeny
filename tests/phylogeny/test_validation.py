@@ -5,11 +5,13 @@ Verifies tree structure, leaf identifiers, branch lengths, and preservation
 of caller-owned Biopython trees.
 """
 
-# Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
-# with incomplete/partially unknown upstream type annotations (producing
-# "partially unknown" errors under Pylance strict mode). Targeted
-# `# pyright: ignore[...]` suppressions are used below to keep strict
-# checking intact for the rest of this module.
+"""
+Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
+with incomplete/partially unknown upstream type annotations (producing
+"partially unknown" errors under Pylance strict mode). Targeted
+`# pyright: ignore[...]` suppressions are used below to keep strict
+checking intact for the rest of this module.
+"""
 
 from copy import deepcopy
 from math import inf, nan

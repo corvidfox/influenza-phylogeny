@@ -6,11 +6,13 @@ Validation of canonical Biopython phylogenetic trees.
 Checks tree structure and terminal identifiers without changing the tree.
 """
 
-# Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
-# with incomplete/partially unknown upstream type annotations (producing
-# "partially unknown" errors under Pylance strict mode). Targeted
-# `# pyright: ignore[...]` suppressions are used below to keep strict
-# checking intact for the rest of this module.
+"""
+Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
+with incomplete/partially unknown upstream type annotations (producing
+"partially unknown" errors under Pylance strict mode). Targeted
+`# pyright: ignore[...]` suppressions are used below to keep strict
+checking intact for the rest of this module.
+"""
 
 from collections.abc import Collection
 from math import isfinite

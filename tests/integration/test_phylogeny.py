@@ -5,11 +5,13 @@ Verifies real alignment backend execution followed by Biopython tree
 construction through the public interfaces.
 """
 
-# Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
-# with incomplete/partially unknown upstream type annotations (producing
-# "partially unknown" errors under Pylance strict mode). Targeted
-# `# pyright: ignore[...]` suppressions are used below to keep strict
-# checking intact for the rest of this module.
+"""
+Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
+with incomplete/partially unknown upstream type annotations (producing
+"partially unknown" errors under Pylance strict mode). Targeted
+`# pyright: ignore[...]` suppressions are used below to keep strict
+checking intact for the rest of this module.
+"""
 
 from collections.abc import Iterator
 from typing import Literal, cast
