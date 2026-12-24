@@ -9,10 +9,15 @@ second network or cache implementation.
 """
 
 import csv
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypeAlias, cast 
+from typing import Literal, TypeAlias, cast
+
+from Bio import Entrez, SeqIO
+from Bio.SeqRecord import SeqRecord
+from influenza_phylogeny.sequences.accessions import NCBI_DBS, validate_accessions
+
 
 
 ConflictPolicy: TypeAlias = Literal["preserve", "replace", "review"]
@@ -85,6 +90,7 @@ def reconcile_metadata(
     external_records: Mapping[str, Mapping[str, str | None]],
     *,
     policy: ConflictPolicy = "preserve",
+    field_policies: Mapping[str, ConflictPolicy] | None = None,
     decisions: Mapping[tuple[str, str], Decision] | None = None,
 ) -> MetadataResult:
     """Merge metadata without silently replacing user-provided values.
@@ -96,12 +102,19 @@ def reconcile_metadata(
     - ``replace``: use the external value.
     - ``review``: keep the user value unless explicitly decided otherwise.
 
-    ``decisions`` overrides the policy for specific ``(accession, field)``
+    ``field_policies`` overrides the global policy for named fields.
+    ``decisions`` takes highest precedence for specific ``(accession, field)``
     pairs. Every disagreement is recorded, including automatically resolved
     ones. External-only accessions are excluded from the result.
     """
     if policy not in ("preserve", "replace", "review"):
         raise ValueError(f"Unsupported conflict policy: {policy!r}.")
+    fields = dict(field_policies or {})
+    if any(not isinstance(field, str) or not field.strip() for field in fields): # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ValueError("Field policy keys must be nonempty strings.")
+    for field, field_policy in fields.items():
+        if field_policy not in ("preserve", "replace", "review"):
+            raise ValueError(f"Unsupported conflict policy for field {field!r}: {field_policy!r}.")
     choices = dict(decisions or {})
     if any(value not in ("user", "external") for value in choices.values()):
         raise ValueError("Conflict decisions must be 'user' or 'external'.")
@@ -121,12 +134,9 @@ def reconcile_metadata(
                 continue
             if existing == incoming:
                 continue
-            source: Decision = cast(
-                Decision, 
-                choices.get(
-                    (accession, field), "external" if policy == "replace" else "user"
-                )
-            )
+            effective_policy = fields.get(field, policy)
+            default_source: Decision = "external" if effective_policy == "replace" else "user"
+            source: Decision = cast(Decision, choices.get((accession, field), default_source))
             conflicts.append(MetadataConflict(accession, field, existing, incoming, source))
             if source == "external":
                 row[field] = incoming
@@ -140,6 +150,7 @@ def enrich_metadata(
     *,
     user_records: Mapping[str, Mapping[str, str | None]] | None = None,
     policy: ConflictPolicy = "preserve",
+    field_policies: Mapping[str, ConflictPolicy] | None = None,
     decisions: Mapping[tuple[str, str], Decision] | None = None,
 ) -> MetadataResult:
     """Fetch metadata using an existing Entrez adapter and reconcile it.
@@ -147,6 +158,7 @@ def enrich_metadata(
     ``fetcher`` receives unique accessions in their original order and must
     return a mapping keyed by accession. The caller controls network access,
     caching, batching, and any NCBI-specific record parsing.
+    Field policies override the global policy; explicit decisions override both.
     """
     identifiers = list(dict.fromkeys(accessions))
     if any(not isinstance(a, str) or not a.strip() or any(c.isspace() for c in a) for a in identifiers): # pyright: ignore[reportUnnecessaryIsInstance]
@@ -157,9 +169,13 @@ def enrich_metadata(
         raise ValueError(f"User metadata includes unrequested accessions: {sorted(unknown)}.")
     base = {accession: dict(supplied.get(accession, {})) for accession in identifiers}
     if not identifiers:
-        return reconcile_metadata(base, {}, policy=policy, decisions=decisions)
+        return reconcile_metadata(
+            base, {}, policy=policy, field_policies=field_policies, decisions=decisions
+        )
     fetched = fetcher(identifiers)
-    return reconcile_metadata(base, fetched, policy=policy, decisions=decisions)
+    return reconcile_metadata(
+        base, fetched, policy=policy, field_policies=field_policies, decisions=decisions
+    )
 
 
 def write_metadata_csv(
@@ -225,8 +241,104 @@ def apply_review_csv(
             decision = row["chosen_source"]
             if decision not in ("user", "external"):
                 raise ValueError(f"Invalid review choice for {key!r}: {decision!r}.")
-            choices[key] = decision  # type: ignore[assignment]
+            choices[key] = decision
     if set(choices) != set(expected):
         raise ValueError(f"Review CSV is missing {len(set(expected) - set(choices))} conflicts.")
     return reconcile_metadata(user_records, external_records, policy="review", decisions=choices)
+
+def fetch_ncbi_metadata(
+    accessions: Sequence[str],
+    email: str,
+    sequence_type: Literal["nucleotide", "protein"] = "nucleotide",
+    batch_size: int = 100,
+    api_key: str | None = None,
+) -> MetadataTable:
+    """Fetch GenBank metadata for versioned NCBI accessions.
+
+    Uses batched Entrez GenBank requests. Returns accession-keyed metadata
+    without changing user data or performing reconciliation. Save the result
+    with ``write_metadata_csv`` to avoid repeated retrieval during review.
+
+    Missing qualifiers are represented by None. Unexpected, duplicate, or
+    missing accessions are rejected rather than silently matched by position.
+    """
+    validated = validate_accessions(accessions)
+    if not isinstance(email, str) or not email.strip(): # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ValueError("A nonempty NCBI contact email is required.")
+    if sequence_type not in NCBI_DBS:
+        raise ValueError(f"Unsupported sequence type: {sequence_type!r}.")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int): # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError("batch_size must be an integer.")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+    if api_key is not None and (not isinstance(api_key, str) or not api_key.strip()): # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ValueError("api_key must be a nonempty string or None.")
+
+    def first(qualifiers: Mapping[str, list[str]], key: str) -> str | None:
+        """Return the first nonblank qualifier value."""
+        values = qualifiers.get(key, [])
+        return next((value.strip() for value in values if value.strip()), None)
+
+    result: MetadataTable = {}
+    for start in range(0, len(validated), batch_size):
+        batch = validated[start : start + batch_size]
+        options: dict[str, str] = {
+            "db": NCBI_DBS[sequence_type],
+            "id": ",".join(batch),
+            "rettype": "gb" if sequence_type == "nucleotide" else "gp",
+            "retmode": "text",
+            "email": email.strip(),
+        }
+        if api_key is not None:
+            options["api_key"] = api_key.strip()
+        try:
+            with Entrez.efetch(**options) as handle:  # pyright: ignore[reportUnknownMemberType]
+                records = list(cast(Iterator[SeqRecord], SeqIO.parse(handle, "genbank")))  # pyright: ignore[reportUnknownMemberType]
+        except Exception as exc:
+            raise RuntimeError(f"NCBI GenBank metadata retrieval failed: {exc}") from exc
+
+        if not records:
+            raise ValueError(f"NCBI returned no GenBank records for batch {batch!r}.")
+        batch_data: MetadataTable = {}
+        for record in records:
+            accession = record.id
+            if accession not in batch or accession in batch_data:
+                raise ValueError(f"Unexpected or duplicate GenBank accession: {accession!r}.")
+            qualifiers: dict[str, list[str]] = {}
+            for feature in record.features:
+                if feature.type == "source":
+                    source_qualifiers = cast(
+                        dict[str, list[str]],
+                        feature.qualifiers, # pyright: ignore[reportUnknownMemberType]
+                    )
+                    qualifiers = {
+                        key: [str(value) for value in values]
+                        for key, values in source_qualifiers.items()
+                    }
+                    break
+
+            annotation_organism = record.annotations.get("organism")
+            organism = annotation_organism if isinstance(annotation_organism, str) else None
+            taxonomy_id: str | None = None
+            for reference in qualifiers.get("db_xref", []):
+                if reference.startswith("taxon:"):
+                    taxonomy_id = reference.partition(":")[2]
+                    break
+            batch_data[accession] = {
+                "name": first(qualifiers, "strain") or first(qualifiers, "isolate") or record.description,
+                "description": record.description,
+                "organism": organism,
+                "taxonomy_id": taxonomy_id,
+                "strain": first(qualifiers, "strain"),
+                "isolate": first(qualifiers, "isolate"),
+                "host": first(qualifiers, "host"),
+                "collection_date": first(qualifiers, "collection_date"),
+                "country": first(qualifiers, "geo_loc_name") or first(qualifiers, "country"),
+                "isolation_source": first(qualifiers, "isolation_source"),
+            }
+        missing = set(batch) - set(batch_data)
+        if missing:
+            raise ValueError(f"NCBI omitted requested GenBank accessions: {sorted(missing)}.")
+        result.update(batch_data)
+    return {accession: result[accession] for accession in validated}
 

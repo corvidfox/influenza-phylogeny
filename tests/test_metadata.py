@@ -11,6 +11,15 @@ from pathlib import Path
 
 import pytest
 
+from io import StringIO
+from unittest.mock import patch
+
+from Bio import Entrez
+from Bio import SeqIO
+from Bio.Seq import Seq
+from Bio.SeqFeature import SeqFeature, SimpleLocation
+from Bio.SeqRecord import SeqRecord
+
 from influenza_phylogeny.sequences.metadata import (
     MetadataTable,
     apply_review_csv,
@@ -18,8 +27,46 @@ from influenza_phylogeny.sequences.metadata import (
     read_metadata_csv,
     reconcile_metadata,
     write_metadata_csv,
+    fetch_ncbi_metadata,
 )
 
+def make_genbank_fixture() -> str:
+    """Generate a synthetic GenBank record with influenza metadata."""
+
+    record = SeqRecord(
+        Seq("ACGTTACG"),
+        id="TEST0001.1",
+        name="TEST0001",
+        description="Influenza A virus synthetic record.",
+    )
+
+    record.annotations["molecule_type"] = "DNA"
+    record.annotations["organism"] = "Influenza A virus"
+
+    record.features = [
+        SeqFeature(
+            location=SimpleLocation(0, len(record.seq)), # pyright: ignore[reportArgumentType]
+            type="source",
+            qualifiers={
+                "organism": ["Influenza A virus"],
+                "strain": ["A/example/2020"],
+                "host": ["Homo sapiens"],
+                "collection_date": ["2020"],
+                "geo_loc_name": ["USA: Texas"],
+                "db_xref": ["taxon:11320"],
+            },
+        )
+    ]
+
+    handle = StringIO()
+
+    SeqIO.write( # pyright: ignore[reportUnknownMemberType]
+        [record],
+        handle,
+        "genbank",
+    )  # pyright: ignore[reportUnknownMemberType]
+
+    return handle.getvalue()
 
 @pytest.fixture
 def user_records() -> dict[str, dict[str, str | None]]:
@@ -212,4 +259,196 @@ class TestEnrichment:
             raise AssertionError("Fetcher should not be called")
 
         assert enrich_metadata([], fetcher).records == {}
+
+
+class TestFieldPolicies:
+    """Verify field-level defaults and precedence over global policies."""
+
+    def test_field_policy_overrides_global_policy(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Preserve a preferred name even when global replacement is enabled."""
+        result = reconcile_metadata(
+            user_records,
+            external_records,
+            policy="replace",
+            field_policies={"name": "preserve"},
+        )
+        assert result.records["ACC_A"]["name"] == "Preferred strain"
+        assert result.conflicts[0].chosen_source == "user"
+
+    def test_replace_selected_field_only(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Replace a selected field while retaining other user values."""
+        user = {accession: dict(fields) for accession, fields in user_records.items()}
+        user["ACC_A"]["host"] = "unknown"
+        result = reconcile_metadata(
+            user,
+            external_records,
+            field_policies={"host": "replace", "name": "preserve"},
+        )
+        assert result.records["ACC_A"] == {
+            "name": "Preferred strain", "host": "human",
+        }
+        assert {(c.field, c.chosen_source) for c in result.conflicts} == {
+            ("name", "user"), ("host", "external"),
+        }
+
+    def test_explicit_decision_overrides_field_policy(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Allow accession-specific exceptions to field-wide preservation."""
+        result = reconcile_metadata(
+            user_records,
+            external_records,
+            field_policies={"name": "preserve"},
+            decisions={("ACC_A", "name"): "external"},
+        )
+        assert result.records["ACC_A"]["name"] == "NCBI strain"
+        assert result.conflicts[0].chosen_source == "external"
+
+    def test_explicit_user_decision_overrides_field_replacement(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Allow a user to reject an otherwise automatic replacement."""
+        result = reconcile_metadata(
+            user_records,
+            external_records,
+            field_policies={"name": "replace"},
+            decisions={("ACC_A", "name"): "user"},
+        )
+        assert result.records["ACC_A"]["name"] == "Preferred strain"
+
+    def test_review_field_preserves_until_decided(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Treat review as a conservative default, not automatic replacement."""
+        result = reconcile_metadata(
+            user_records,
+            external_records,
+            policy="replace",
+            field_policies={"name": "review"},
+        )
+        assert result.records["ACC_A"]["name"] == "Preferred strain"
+        assert result.conflicts[0].chosen_source == "user"
+
+    def test_missing_values_are_filled_regardless_of_field_policy(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Fill blank names and absent hosts even under preserve and review."""
+        result = reconcile_metadata(
+            user_records,
+            external_records,
+            field_policies={"name": "preserve", "host": "review"},
+        )
+        assert result.records["ACC_A"]["host"] == "human"
+        assert result.records["ACC_B"]["name"] == "NCBI B"
+
+    def test_unlisted_fields_use_global_policy(self) -> None:
+        """Apply the global policy to fields without specific rules."""
+        user: MetadataTable = {"ACC_A": {"name": "Mine", "country": "USA"}}
+        external: MetadataTable = {"ACC_A": {"name": "NCBI", "country": "Canada"}}
+        result = reconcile_metadata(
+            user, external, policy="replace", field_policies={"name": "preserve"},
+        )
+        assert result.records["ACC_A"] == {"name": "Mine", "country": "Canada"}
+
+    @pytest.mark.parametrize("field", ["", " "])
+    def test_rejects_invalid_field_names(self, field: str) -> None:
+        """Reject blank field-policy keys."""
+        with pytest.raises(ValueError, match="Field policy keys"):
+            reconcile_metadata({}, {}, field_policies={field: "preserve"})
+
+    def test_rejects_unsupported_field_policy(self) -> None:
+        """Reject field-level values outside the supported policy literals."""
+        with pytest.raises(ValueError, match="Unsupported conflict policy for field"):
+            reconcile_metadata(
+                {}, {}, field_policies={"name": "maybe"},  # pyright: ignore[reportArgumentType]
+            )
+
+    def test_enrichment_passes_field_policies_through(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Apply field policies through the injected-fetcher interface."""
+        calls: list[list[str]] = []
+
+        def fetcher(accessions: Sequence[str]) -> MetadataTable:
+            """Record requested accessions and return synthetic metadata."""
+            calls.append(list(accessions))
+            return external_records
+
+        result = enrich_metadata(
+            ["ACC_A", "ACC_B"],
+            fetcher,
+            user_records=user_records,
+            field_policies={"name": "replace"},
+        )
+        assert calls == [["ACC_A", "ACC_B"]]
+        assert result.records["ACC_A"]["name"] == "NCBI strain"
+
+    def test_field_policy_does_not_mutate_sources(
+        self,
+        user_records: MetadataTable,
+        external_records: MetadataTable,
+    ) -> None:
+        """Leave user and external mappings unchanged after field resolution."""
+        before_user = {key: dict(row) for key, row in user_records.items()}
+        before_external = {key: dict(row) for key, row in external_records.items()}
+        policies = {"name": "replace", "host": "preserve"}
+        reconcile_metadata(
+            user_records, external_records, field_policies=policies, # pyright: ignore[reportArgumentType]
+        )
+        assert user_records == before_user
+        assert external_records == before_external
+        assert policies == {"name": "replace", "host": "preserve"}
+
+
+
+class TestNCBIMetadataRetrieval:
+    """Verify GenBank parsing and accession validation without network calls."""
+
+    def test_extracts_genbank_qualifiers(self) -> None:
+        """Extract structured source metadata from a mocked Entrez response."""
+        with patch.object(Entrez, "efetch", return_value=StringIO(make_genbank_fixture())) as mocked:
+            result = fetch_ncbi_metadata(["TEST0001.1"], email="test@example.org")
+        assert result["TEST0001.1"]["name"] == "A/example/2020"
+        assert result["TEST0001.1"]["host"] == "Homo sapiens"
+        assert result["TEST0001.1"]["country"] == "USA: Texas"
+        assert result["TEST0001.1"]["taxonomy_id"] == "11320"
+        assert result["TEST0001.1"]["isolate"] is None
+        assert mocked.call_args.kwargs["rettype"] == "gb"
+
+    def test_rejects_missing_accession(self) -> None:
+        """Reject responses that omit requested accessions."""
+        with patch.object(Entrez, "efetch", return_value=StringIO(make_genbank_fixture())):
+            with pytest.raises(ValueError, match="omitted requested"):
+                fetch_ncbi_metadata(["TEST0001.1", "TEST0002.1"], email="test@example.org")
+
+    def test_rejects_invalid_batch_size(self) -> None:
+        """Reject invalid batch sizes before contacting NCBI."""
+        with pytest.raises(ValueError, match="at least 1"):
+            fetch_ncbi_metadata(["TEST0001.1"], email="test@example.org", batch_size=0)
+
+    def test_mocked_retrieval_can_be_reconciled(self) -> None:
+        """Preserve a preferred user name while enriching missing fields."""
+        with patch.object(Entrez, "efetch", return_value=StringIO(make_genbank_fixture())):
+            external = fetch_ncbi_metadata(["TEST0001.1"], email="test@example.org")
+        result = reconcile_metadata({"TEST0001.1": {"name": "My name"}}, external)
+        assert result.records["TEST0001.1"]["name"] == "My name"
+        assert result.records["TEST0001.1"]["host"] == "Homo sapiens"
 
