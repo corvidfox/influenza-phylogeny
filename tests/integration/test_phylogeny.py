@@ -27,8 +27,16 @@ from influenza_phylogeny.sequences.alignment import align_sequences
 from influenza_phylogeny.sequences.alignment.core import AlignmentBackend
 from influenza_phylogeny.sequences.alignment.validation import validate_alignment
 from influenza_phylogeny.phylogeny.construction import construct_tree
-from influenza_phylogeny.phylogeny.io import read_tree, write_tree
+from influenza_phylogeny.phylogeny.io import (
+    read_tree, 
+    write_tree
+    )
 from influenza_phylogeny.phylogeny.validation import validate_tree
+from influenza_phylogeny.phylogeny.annotation import (
+    annotate_tree, 
+    get_tree_annotations,
+    )
+from influenza_phylogeny.sequences.metadata import reconcile_metadata
 
 
 def make_record(sequence: str, identifier: str) -> SeqRecord:
@@ -144,4 +152,46 @@ class TestPhylogenyIOIntegration:
             tree,
             expected_ids=[record.id for record in originals], # pyright: ignore[reportArgumentType]
         ) is tree
+
+
+@pytest.mark.integration
+class TestPhylogenyAnnotationIntegration:
+    """Verify reconciled metadata can annotate a real inferred tree."""
+
+    @pytest.mark.parametrize("backend", ["skbio", "biotite"])
+    def test_reconciled_metadata_on_inferred_tree(self, backend: str) -> None:
+        """Preserve preferred strain names through alignment and annotation."""
+        pytest.importorskip(backend)
+        originals = [
+            make_record("ACGTTACG", "SEQ_A"),
+            make_record("ACGTACG", "SEQ_B"),
+            make_record("ACGTCACG", "SEQ_C"),
+        ]
+        alignment = align_sequences(
+            originals,
+            sequence_type="nucleotide",
+            backend=cast(AlignmentBackend, backend),
+        )
+        assert validate_alignment(alignment, originals) is alignment
+        tree = construct_tree(alignment)
+
+        user = {
+            "SEQ_A": {"name": "Preferred A"},
+            "SEQ_B": {"name": "Preferred B"},
+            "SEQ_C": {"name": "Preferred C"},
+        }
+        external = {
+            "SEQ_A": {"name": "External A", "host": "human"},
+            "SEQ_B": {"name": "External B", "host": "avian"},
+            "SEQ_C": {"name": "External C", "host": "human"},
+        }
+        reconciled = reconcile_metadata(user, external, field_policies={"name": "preserve"})
+        annotated = annotate_tree(tree, reconciled.records)
+        annotations = get_tree_annotations(annotated)
+
+        assert annotated is not tree
+        assert {tip.name for tip in annotated.get_terminals()} == set(user) # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        assert all(annotations[accession]["name"] == user[accession]["name"] for accession in user)
+        assert annotations["SEQ_B"]["host"] == "avian"
+        assert get_tree_annotations(tree) == {accession: {} for accession in user}
 
