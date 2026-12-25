@@ -37,6 +37,7 @@ from influenza_phylogeny.phylogeny.annotation import (
     get_tree_annotations,
     )
 from influenza_phylogeny.sequences.metadata import reconcile_metadata
+from influenza_phylogeny.phylogeny.distance import calculate_distances
 
 
 def make_record(sequence: str, identifier: str) -> SeqRecord:
@@ -194,4 +195,65 @@ class TestPhylogenyAnnotationIntegration:
         assert all(annotations[accession]["name"] == user[accession]["name"] for accession in user)
         assert annotations["SEQ_B"]["host"] == "avian"
         assert get_tree_annotations(tree) == {accession: {} for accession in user}
+
+
+@pytest.mark.integration
+class TestCorrectedDistanceIntegration:
+    """Verify real MSA output supports corrected-distance tree inference."""
+
+    @pytest.mark.parametrize("backend", ["skbio", "biotite"])
+    @pytest.mark.parametrize("method", ["nj", "upgma"])
+    def test_corrected_nucleotide_tree(
+        self, backend: str, method: Literal["nj", "upgma"]
+    ) -> None:
+        """Compare direct corrected-distance inference with precomputed input."""
+        pytest.importorskip(backend)
+        originals = [
+            make_record("ACGTACGTACGT", "SEQ_A"),
+            make_record("ACGTACGTACGA", "SEQ_B"),
+            make_record("ACGTACGTTCGT", "SEQ_C"),
+        ]
+        alignment = align_sequences(
+            originals, sequence_type="nucleotide", backend=cast(AlignmentBackend, backend)
+        )
+        assert validate_alignment(alignment, originals) is alignment
+        matrix = calculate_distances(alignment, model="k80")
+        direct = construct_tree(alignment, method=method, distance_model="k80")
+        precomputed = construct_tree(matrix, method=method)
+
+        expected_ids = [cast(str, record.id) for record in originals]
+        expected = set(expected_ids)
+
+        assert {tip.name for tip in direct.get_terminals()} == expected  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        assert {tip.name for tip in precomputed.get_terminals()} == expected  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        assert validate_tree(direct, expected_ids=expected_ids) is direct
+        assert validate_tree(precomputed, expected_ids=expected_ids) is precomputed
+
+        # Compare topology and branch lengths independently of child ordering.
+        def clade_lengths(tree: Tree) -> dict[frozenset[str], float]:
+            """Map each clade's descendant taxa to its branch length."""
+            result: dict[frozenset[str], float] = {}
+
+            for clade in tree.find_clades(): # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+                taxa = frozenset(
+                    cast(str, tip.name) # pyright: ignore[reportUnknownMemberType]
+                    for tip in clade.get_terminals() # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                )
+                result[taxa] = (
+                    0.0 if clade.branch_length is None # pyright: ignore[reportUnknownMemberType]
+                    else float(clade.branch_length) # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+                )
+
+            return result
+
+        direct_clades = clade_lengths(direct)
+        precomputed_clades = clade_lengths(precomputed)
+
+        assert direct_clades.keys() == precomputed_clades.keys()
+
+        for taxa in direct_clades:
+            assert direct_clades[taxa] == pytest.approx(
+                precomputed_clades[taxa],
+                abs=1e-10,
+            )
 
