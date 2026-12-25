@@ -1,0 +1,4 @@
+accession,country,host,name,taxonomy_id,vaccine_component
+EU124177.1,USA,human,External strain designation A,464623,TRUE
+CY163864.1,Canada,avian,A/Brisbane/59/2007,504904,FALSE
+KM821341.1,Japan,human,A/Wisconsin/67/2005,393902,TRUE

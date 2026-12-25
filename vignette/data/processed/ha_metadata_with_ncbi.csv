@@ -1,0 +1,8 @@
+accession,collection_date,country,description,host,isolate,name,organism,strain,taxonomy_id,vaccine_component
+EU124177.1,21-Aug-2006,Solomon Islands,"Influenza A virus (A/Solomon Islands/3/2006(H1N1)) segment 4 hemagglutinin (HA) gene, complete cds",Homo sapiens,,A/Solomon Islands/3/2006,Influenza A virus (A/Solomon Islands/3/2006(H1N1)),A/Solomon Islands/3/2006,464623,TRUE
+CY163864.1,,,"Influenza A virus (A/Brisbane/59/2007(H1N1)) hemagglutinin (HA) gene, complete cds",Homo sapiens,,A/Brisbane/59/2007,Influenza A virus (A/Brisbane/59/2007(H1N1)),A/Brisbane/59/2007,504904,FALSE
+KM821341.1,2005,USA,"Influenza A virus (A/Wisconsin/67/2005(H3N2)) segment 4 hemagglutinin (HA) gene, complete cds",Homo sapiens,,A/Wisconsin/67/2005,Influenza A virus (A/Wisconsin/67/2005(H3N2)),A/Wisconsin/67/2005,393902,TRUE
+KM978061.1,2007,Australia,"Influenza A virus (A/Brisbane/10/2007(H3N2)) segment 4 hemagglutinin (HA) gene, complete cds",Homo sapiens,,A/Brisbane/10/2007,Influenza A virus (A/Brisbane/10/2007(H3N2)),A/Brisbane/10/2007,476294,FALSE
+EU515992.1,01-Nov-2006,USA,"Influenza B virus (B/Florida/4/2006) segment 4 hemagglutinin (HA) gene, complete cds",Homo sapiens,2007700596,B/Florida/4/2006,Influenza B virus (B/Florida/4/2006),B/Florida/4/2006,461739,FALSE
+EF473448.1,23-Feb-2005,USA,"Influenza B virus (B/Ohio/1/2005) segment 4 hemagglutinin (HA) gene, partial cds",Homo sapiens,,B/Ohio/01/2005,Influenza B virus (B/Ohio/1/2005),B/Ohio/1/2005,430429,FALSE
+CY040449.1,2004,Malaysia,"Influenza B virus (B/Malaysia/2506/2004) segment 4, complete sequence",Homo sapiens,,B/Malaysia/2506/2004,Influenza B virus (B/Malaysia/2506/2004),Influenza B virus (B/Malaysia/2506/2004),464417,TRUE
