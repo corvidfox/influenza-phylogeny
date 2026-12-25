@@ -9,6 +9,6 @@ Provides sequence retrieval, alignment, phylogenetic reconstruction,
 and visualization utilities.
 """
 
-from . import sequences
+from . import sequences, phylogeny
 
-__all__ = ["sequences"]
+__all__ = ["sequences", "phylogeny"]
