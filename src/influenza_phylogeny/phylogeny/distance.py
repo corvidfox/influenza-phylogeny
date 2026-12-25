@@ -17,6 +17,12 @@ from numpy.typing import NDArray
 from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo.TreeConstruction import DistanceCalculator, DistanceMatrix
 from Bio.SeqRecord import SeqRecord
+from influenza_phylogeny.constants import (
+    NUCLEOTIDE_ALPHABET,
+    NUCLEOTIDE_AMBIGUITY,
+    PROTEIN_ALPHABET,
+    PROTEIN_AMBIGUITY,
+)
 
 
 DistanceModel = Literal["identity", "jc69", "k80", "tn93", "poisson", "blosum62", "pam250"]
@@ -129,7 +135,16 @@ def calculate_distances(
     if not strings[0] or any(len(seq) != len(strings[0]) for seq in strings):
         raise ValueError("Aligned sequences must have equal nonzero lengths.")
 
-    alphabet = "ACGT" if sequence_type == "nucleotide" else "ACDEFGHIKLMNPQRSTVWY"
+    match sequence_type:
+        case "nucleotide":
+            alphabet = NUCLEOTIDE_ALPHABET - NUCLEOTIDE_AMBIGUITY - {"U"}
+        case "protein":
+            alphabet = PROTEIN_ALPHABET - PROTEIN_AMBIGUITY
+        case _:
+            raise ValueError(
+                            "sequence_type must be 'nucleotide' or 'protein'."
+                        )
+        
     data: NDArray[np.str_] = np.array([list(seq) for seq in strings], dtype=np.str_)
     valid = np.isin(data, list(alphabet))
     if gap_policy == "error" and not bool(np.all(valid)):
