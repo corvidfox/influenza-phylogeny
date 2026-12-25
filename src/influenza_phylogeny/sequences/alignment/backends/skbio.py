@@ -1,5 +1,5 @@
 """
-/sequences/alignment/backend/scikit-bio.py
+/sequences/alignment/backend/skbio.py
 
 scikit-bio backend for nucleotide and protein multiple sequence alignment.
 
