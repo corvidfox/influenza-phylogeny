@@ -46,7 +46,7 @@ def _validate_input_sequences(sequences: Sequence[SeqRecord]) -> None:
 def align_sequences(
     sequences: Sequence[SeqRecord],
     sequence_type: SequenceType,
-    backend: AlignmentBackend = "skbio",
+    backend: AlignmentBackend = "biotite",
 ) -> MultipleSeqAlignment:
     """Align sequences with a selected backend and validate the result.
 
@@ -58,7 +58,7 @@ def align_sequences(
         Type of biological sequences. The scikit-bio backend supports both
         nucleotide and protein alignment; the other backends support proteins 
         only.
-    backend : {"pymuscle5", "pyfamsa", "skbio"}, default "skbio"
+    backend : {"pymuscle5", "pyfamsa", "skbio", "biotite"}, default "biotite"
         Alignment implementation to use. The aligners "pyMUSCLE5" and "pyFAMSA"
         are protein-only. The aligners "skbio" and "biotite" can process 
         protein or nucleotide.

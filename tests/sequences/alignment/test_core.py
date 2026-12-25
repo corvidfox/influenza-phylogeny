@@ -164,13 +164,13 @@ class TestBackendSelection:
             ("nucleotide", ("ACGTTACG", "ACGTCACG")),
         ],
     )
-    def test_defaults_to_skbio(
+    def test_defaults_to_biotite(
         self,
         monkeypatch: pytest.MonkeyPatch,
         sequence_type: str,
         sequences: tuple[str, str],
     ):
-        """Use scikit-bio by default for protein and nucleotide alignment."""
+        """Use biotite by default for protein and nucleotide alignment."""
 
         calls: list[str] = []
 
@@ -187,7 +187,7 @@ class TestBackendSelection:
                 make_record(sequences[1], "B"),
             )
 
-        monkeypatch.setattr(skbio, "align", fake_align)
+        monkeypatch.setattr(biotite, "align", fake_align)
 
         originals = [
             make_record(sequences[0], "A"),
@@ -275,7 +275,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return make_alignment(make_record("MK-II", "B", "backend"), make_record("MKTII", "A", "backend"))
 
-        monkeypatch.setattr(skbio, "align", fake_align)
+        monkeypatch.setattr(biotite, "align", fake_align)
         result = align_sequences(originals, "protein")
         assert [(r.id, str(r.seq), r.description) for r in alignment_records(result)] == [
             ("A", "MKTII", "first"), ("B", "MK-II", "second")
@@ -294,7 +294,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return outputs[invalid]
 
-        monkeypatch.setattr(skbio, "align", fake_align)
+        monkeypatch.setattr(biotite, "align", fake_align)
         with pytest.raises(ValueError, match="missing expected|does not preserve|unexpected sequences"):
             align_sequences(originals, "protein")
 
@@ -306,7 +306,7 @@ class TestOutputHandling:
         def fake_align(records: Sequence[SeqRecord], sequence_type: str) -> MultipleSeqAlignment:
             return make_alignment(make_record("MKTII", "A"), make_record("MK-II", "B"))
 
-        monkeypatch.setattr(skbio, "align", fake_align)
+        monkeypatch.setattr(biotite, "align", fake_align)
         result = align_sequences(originals, "protein")
         assert [(r.id, str(r.seq), r.description) for r in originals] == before
         assert all(a is not b for a, b in zip(alignment_records(result), originals, strict=True))
