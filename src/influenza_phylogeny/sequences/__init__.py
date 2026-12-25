@@ -40,7 +40,8 @@ from .metadata import (
 # Multiple Sequence Alignment
 from .alignment import (
     align_sequences,
-    validate_alignment
+    validate_alignment,
+    summarize_alignment,
     )
 
 __all__ = [
@@ -73,4 +74,5 @@ __all__ = [
     # Sequence Alignment
     "align_sequences",
     "validate_alignment",
+    "summarize_alignment",
 ]
