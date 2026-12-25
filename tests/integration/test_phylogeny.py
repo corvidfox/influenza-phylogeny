@@ -196,6 +196,90 @@ class TestPhylogenyAnnotationIntegration:
         assert annotations["SEQ_B"]["host"] == "avian"
         assert get_tree_annotations(tree) == {accession: {} for accession in user}
 
+    @pytest.mark.parametrize("backend", ["skbio", "biotite"])
+    def test_vaccine_annotations_survive_newick_workflow(
+        self,
+        tmp_path: Path,
+        backend: str,
+    ) -> None:
+        """Restore vaccine-component annotations after Newick serialization."""
+        pytest.importorskip(backend)
+
+        originals = [
+            make_record("ACGTACGTACGT", "SEQ_A"),
+            make_record("ACGTACGTACGA", "SEQ_B"),
+            make_record("ACGTACGTTCGT", "SEQ_C"),
+        ]
+
+        metadata = {
+            "SEQ_A": {
+                "name": "Vaccine strain A",
+                "vaccine component": "TRUE",
+            },
+            "SEQ_B": {
+                "name": "Circulating strain B",
+                "vaccine component": "FALSE",
+            },
+            "SEQ_C": {
+                "name": "Circulating strain C",
+                "vaccine component": "FALSE",
+            },
+        }
+
+        alignment = align_sequences(
+            originals,
+            sequence_type="nucleotide",
+            backend=cast(AlignmentBackend, backend),
+        )
+        assert validate_alignment(alignment, originals) is alignment
+
+        tree = construct_tree(
+            alignment,
+            method="nj",
+            distance_model="k80",
+        )
+
+        annotated = annotate_tree(tree, metadata)
+        original_annotations = get_tree_annotations(annotated)
+
+        assert original_annotations["SEQ_A"]["vaccine component"] == "TRUE"
+        assert original_annotations["SEQ_B"]["vaccine component"] == "FALSE"
+        assert original_annotations["SEQ_C"]["vaccine component"] == "FALSE"
+
+        # Newick preserves the tree, but not our custom clade metadata.
+        path = tmp_path / "vaccine_phylogeny.nwk"
+        assert write_tree(annotated, path) == path
+
+        expected_ids = [cast(str, record.id) for record in originals]
+        reloaded = read_tree(path, expected_ids=expected_ids)
+
+        assert get_tree_annotations(reloaded) == {
+            "SEQ_A": {},
+            "SEQ_B": {},
+            "SEQ_C": {},
+        }
+
+        # Restore annotations using the authoritative accession metadata.
+        restored = annotate_tree(reloaded, metadata)
+        restored_annotations = get_tree_annotations(restored)
+
+        assert restored_annotations == original_annotations
+
+        vaccine_accessions = {
+            accession
+            for accession, fields in restored_annotations.items()
+            if fields.get("vaccine component") == "TRUE"
+        }
+
+        assert vaccine_accessions == {"SEQ_A"}
+
+        # Reannotation should not modify the reloaded, unannotated tree.
+        assert get_tree_annotations(reloaded) == {
+            "SEQ_A": {},
+            "SEQ_B": {},
+            "SEQ_C": {},
+        }
+
 
 @pytest.mark.integration
 class TestCorrectedDistanceIntegration:

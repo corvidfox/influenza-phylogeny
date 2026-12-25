@@ -87,6 +87,38 @@ class TestTreeAnnotation:
         with pytest.raises(TypeError, match="str or None"):
             annotate_tree(make_tree(), metadata)
 
+    def test_preserves_vaccine_component_flags(self) -> None:
+        """Preserve vaccine-component flags for downstream tree styling."""
+        metadata: MetadataTable = {
+            "ACC_A": {
+                "name": "Vaccine strain",
+                "vaccine component": "TRUE",
+            },
+            "ACC_B": {
+                "name": "Circulating strain",
+                "vaccine component": "FALSE",
+            },
+        }
+
+        original = make_tree()
+        annotated = annotate_tree(original, metadata)
+        annotations = get_tree_annotations(annotated)
+
+        assert annotations["ACC_A"]["vaccine component"] == "TRUE"
+        assert annotations["ACC_B"]["vaccine component"] == "FALSE"
+
+        vaccine_accessions = {
+            accession
+            for accession, fields in annotations.items()
+            if fields.get("vaccine component") == "TRUE"
+        }
+
+        assert vaccine_accessions == {"ACC_A"}
+        assert get_tree_annotations(original) == {
+            "ACC_A": {},
+            "ACC_B": {},
+        }
+
 
 class TestAnnotationConflicts:
     """Verify repeated annotation uses explicit conflict policies."""
