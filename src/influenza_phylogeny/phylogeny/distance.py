@@ -14,6 +14,7 @@ from typing import Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from Bio.Seq import Seq
 from Bio.Align import MultipleSeqAlignment
 from Bio.Phylo.TreeConstruction import DistanceCalculator, DistanceMatrix
 from Bio.SeqRecord import SeqRecord
@@ -157,11 +158,44 @@ def calculate_distances(
         raise ValueError("No comparable alignment columns remain.")
 
     if model in ("blosum62", "pam250"):
-        # Scoring-matrix semantics and gap handling are delegated to Biopython.
-        if not bool(np.all(valid)):
-            raise ValueError("Scoring-matrix distances require canonical ungapped protein alignments.")
         calculator = DistanceCalculator(model)
-        return calculator.get_distance(alignment)  # pyright: ignore[reportUnknownMemberType]
+
+        lower: list[list[float]] = []
+
+        for i, name in enumerate(names):
+            row: list[float] = []
+
+            for j in range(i):
+                mask = valid[i] & valid[j]
+
+                if not bool(np.any(mask)):
+                    raise ValueError(
+                        f"No comparable sites for sequence pair "
+                        f"{(names[j], name)!r}."
+                    )
+
+                first = "".join(data[i, mask])
+                second = "".join(data[j, mask])
+
+                pair_alignment = MultipleSeqAlignment(
+                    [
+                        SeqRecord(Seq(first), id="SEQ_A"),
+                        SeqRecord(Seq(second), id="SEQ_B"),
+                    ]
+                )
+
+                pair_matrix = calculator.get_distance( # pyright: ignore[reportUnknownMemberType]
+                    pair_alignment
+                )
+
+                row.append(
+                    cast(float, pair_matrix["SEQ_A", "SEQ_B"])
+                )
+
+            row.append(0.0)
+            lower.append(row)
+
+        return DistanceMatrix(names, lower)
 
     frequencies: NDArray[np.float64] | None = None
     if model == "tn93":
