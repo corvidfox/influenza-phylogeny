@@ -22,7 +22,6 @@ from influenza_phylogeny.constants import (
     PROTEIN_AMBIGUITY,
 )
 
-
 @dataclass(frozen=True)
 class SequenceDiagnostics:
     """Alignment occupancy statistics for one sequence."""
