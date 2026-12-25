@@ -16,8 +16,8 @@ from typing import Literal, TypeAlias, cast
 
 from Bio import Entrez, SeqIO
 from Bio.SeqRecord import SeqRecord
-from influenza_phylogeny.sequences.accessions import NCBI_DBS, validate_accessions
-
+from influenza_phylogeny.sequences.accessions import validate_accessions
+from influenza_phylogeny.constants import NCBI_DBS
 
 
 ConflictPolicy: TypeAlias = Literal["preserve", "replace", "review"]

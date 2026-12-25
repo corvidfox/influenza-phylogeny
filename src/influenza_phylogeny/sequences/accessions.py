@@ -16,12 +16,13 @@ and phylogenetic reconstruction are handled by separate modules.
 
 import csv
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Literal, cast
 from collections.abc import Sequence, Iterator
 
 from Bio import Entrez, SeqIO
 from Bio.SeqRecord import SeqRecord
 from .cache import _load_cached_sequence, _save_cached_sequence  # pyright: ignore[reportPrivateUsage]
+from influenza_phylogeny.constants import NCBI_DBS
 
 # Standard input schema for influenza strain metadata CSV files.
 # Shared by CSV parsing and template generation.
@@ -32,12 +33,6 @@ ACCESSION_CSV_COLUMNS: tuple[str, ...] = (
     "protein",
     "vaccine component",
 )
-
-# Map biological sequence types to NCBI Entrez databases.
-NCBI_DBS: Final[dict[str, str]] = {
-    "nucleotide": "nuccore",
-    "protein": "protein",
-}
 
 def read_accession_csv(
     path: str | Path,
