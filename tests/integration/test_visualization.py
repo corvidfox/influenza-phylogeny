@@ -1,0 +1,139 @@
+"""
+Integration tests for influenza_phylogeny visualization workflows.
+
+Exercises the public distance, construction, annotation, tree I/O,
+and visualization interfaces using synthetic influenza-like sequences.
+No live Entrez requests or external alignment backends are required.
+"""
+
+"""
+Note on type checking: Biopython's Bio.Phylo tree-construction APIs ship
+with incomplete/partially unknown upstream type annotations (producing
+"partially unknown" errors under Pylance strict mode). Targeted
+`# pyright: ignore[...]` suppressions are used below to keep strict
+checking intact for the rest of this module.
+"""
+
+from copy import deepcopy
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pytest
+from Bio.Align import MultipleSeqAlignment
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
+from Bio.Phylo.BaseTree import Tree
+
+from influenza_phylogeny.phylogeny import (
+    annotate_tree,
+    calculate_distances,
+    construct_tree,
+    get_tree_annotations,
+    read_tree,
+    validate_tree,
+    write_tree,
+)
+from influenza_phylogeny.sequences.metadata import MetadataTable
+from influenza_phylogeny.visualization import MatplotlibRenderedTree, render
+
+
+def make_alignment() -> MultipleSeqAlignment:
+    """Create aligned HA-like proteins with modest, nonsaturated differences."""
+    return MultipleSeqAlignment([
+        SeqRecord(Seq("ACDEFGHIKLMNPQRSTVWY"), id="ACC_A"),
+        SeqRecord(Seq("ACDEFGHIKLMNPQRSTVWV"), id="ACC_B"),
+        SeqRecord(Seq("ACDEFGHIKLMNPQRSAVWY"), id="ACC_C"),
+        SeqRecord(Seq("ACDEFGHIKLMNPQRTTVWY"), id="ACC_D"),
+    ])
+
+
+def make_metadata() -> MetadataTable:
+    """Associate strain labels and vaccine flags with protein accessions."""
+    return {
+        "ACC_A": {"name": "A/Vaccine/2007", "vaccine_component": "TRUE"},
+        "ACC_B": {"name": "A/Circulating/2007", "vaccine_component": "FALSE"},
+        "ACC_C": {"name": "A/Vaccine/2008", "vaccine_component": "TRUE"},
+        "ACC_D": {"name": "A/Circulating/2008", "vaccine_component": "FALSE"},
+    }
+
+
+def make_inferred_tree() -> Tree:
+    """Infer a neighbor-joining tree through the public distance interface."""
+    matrix = calculate_distances(
+        make_alignment(), model="poisson", sequence_type="protein", gap_policy="pairwise"
+    )
+    return construct_tree(matrix, method="nj")
+
+
+@pytest.mark.integration
+class TestVisualizationIntegration:
+    """Verify inference and metadata produce a reusable rendered figure."""
+
+    def test_inference_to_customized_svg(self, tmp_path: Path) -> None:
+        """Infer, annotate, render, customize, and export a protein tree."""
+        tree = make_inferred_tree()
+        metadata = make_metadata()
+        expected_ids = list(metadata)
+        assert validate_tree(tree, expected_ids=expected_ids) is tree
+        original = deepcopy(tree)
+        annotated = annotate_tree(tree, metadata)
+        assert get_tree_annotations(annotated) == metadata
+        assert get_tree_annotations(tree) == {key: {} for key in expected_ids}
+
+        rendered = render(annotated, metadata=metadata, backend="biopython")
+        try:
+            assert isinstance(rendered, MatplotlibRenderedTree)
+            labels = [text.get_text() for text in rendered.axes.texts]
+            assert all(metadata[key]["name"] in labels for key in expected_ids)
+            assert not any(label.startswith("Inner") for label in labels)
+
+            legend = rendered.axes.get_legend()
+            assert legend is not None
+            assert [text.get_text() for text in legend.get_texts()] == [
+                "Vaccine component", "Other sampled strains"
+            ]
+
+            rendered.axes.set_title("HA protein phylogeny | NJ + Poisson") # pyright: ignore[reportUnknownMemberType]
+            destination = tmp_path / "figures" / "ha_protein.svg"
+            assert rendered.write(destination) == destination
+            assert destination.is_file() and destination.stat().st_size > 0
+            assert "<svg" in destination.read_text(encoding="utf-8")
+
+            with pytest.raises(FileExistsError):
+                rendered.write(destination)
+            assert rendered.write(destination, overwrite=True) == destination
+        finally:
+            plt.close(rendered.figure)
+
+        assert [tip.name for tip in tree.get_terminals()] == [ # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            tip.name for tip in original.get_terminals() # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        ]  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+        assert get_tree_annotations(tree) == {key: {} for key in expected_ids}
+
+    def test_newick_reload_reannotation_to_visualization(self, tmp_path: Path) -> None:
+        """Restore metadata after Newick persistence and render highlighted tips."""
+        metadata = make_metadata()
+        annotated = annotate_tree(make_inferred_tree(), metadata)
+        newick_path = tmp_path / "inferred.nwk"
+        assert write_tree(annotated, newick_path) == newick_path
+
+        reloaded = read_tree(newick_path, expected_ids=list(metadata))
+        assert get_tree_annotations(reloaded) == {key: {} for key in metadata}
+        restored = annotate_tree(reloaded, metadata)
+        assert get_tree_annotations(restored) == get_tree_annotations(annotated)
+
+        rendered = render(restored, metadata=get_tree_annotations(restored))
+        try:
+            legend = rendered.axes.get_legend()
+            assert legend is not None
+            labels = [text.get_text() for text in rendered.axes.texts]
+            assert "A/Vaccine/2007" in labels
+            assert "A/Vaccine/2008" in labels
+            path = tmp_path / "restored.png"
+            assert rendered.write(path) == path
+            assert path.stat().st_size > 0
+        finally:
+            plt.close(rendered.figure)
+
