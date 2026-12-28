@@ -58,7 +58,7 @@ class TestCachePath:
         )
 
         assert result == (
-            tmp_path / "nucleotide" / f"{expected_hash}.fasta"
+            tmp_path / "nucleotide" / "sequences" / f"{expected_hash}.fasta"
         )
 
     def test_path_is_deterministic(self, tmp_path: Path):
@@ -94,8 +94,8 @@ class TestCachePath:
         )
 
         assert nucleotide != protein
-        assert nucleotide.parent == tmp_path / "nucleotide"
-        assert protein.parent == tmp_path / "protein"
+        assert nucleotide.parent == tmp_path / "nucleotide" / "sequences"
+        assert protein.parent == tmp_path / "protein" / "sequences"
 
     def test_normalizes_surrounding_whitespace(self, tmp_path: Path):
         """Surrounding whitespace must not change the cache identity."""
@@ -195,7 +195,7 @@ class TestSaveCachedSequence:
         )
 
         assert result.is_file()
-        assert result.parent == cache_root / "nucleotide"
+        assert result.parent == cache_root / "nucleotide" / "sequences"
 
     def test_returns_expected_path(
         self,

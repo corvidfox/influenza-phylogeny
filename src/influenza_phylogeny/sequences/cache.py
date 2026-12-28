@@ -62,6 +62,7 @@ def _cache_path(
     return (
         Path(cache_dir)
         / sequence_type
+        / "sequences"
         / f"{accession_hash}.fasta"
     )
 
