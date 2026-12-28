@@ -138,13 +138,17 @@ def calculate_distances(
 
     match sequence_type:
         case "nucleotide":
+            has_t = any("T" in seq for seq in strings)
+            has_u = any("U" in seq for seq in strings)
+            if has_t and has_u:
+                raise ValueError("Nucleotide alignment mixes thymine (T) and uracil (U).")
+            if has_u:
+                strings = [seq.replace("U", "T") for seq in strings]
             alphabet = NUCLEOTIDE_ALPHABET - NUCLEOTIDE_AMBIGUITY - {"U"}
         case "protein":
             alphabet = PROTEIN_ALPHABET - PROTEIN_AMBIGUITY
         case _:
-            raise ValueError(
-                            "sequence_type must be 'nucleotide' or 'protein'."
-                        )
+            raise ValueError("sequence_type must be 'nucleotide' or 'protein'.")
         
     data: NDArray[np.str_] = np.array([list(seq) for seq in strings], dtype=np.str_)
     valid = np.isin(data, list(alphabet))
