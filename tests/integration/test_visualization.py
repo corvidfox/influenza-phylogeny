@@ -85,7 +85,10 @@ class TestVisualizationIntegration:
         rendered = render(annotated, metadata=metadata, backend="biopython")
         try:
             assert isinstance(rendered, MatplotlibRenderedTree)
-            labels = [text.get_text() for text in rendered.axes.texts]
+            labels = [
+                text.get_text().strip()
+                for text in rendered.axes.texts
+            ]
             assert all(metadata[key]["name"] in labels for key in expected_ids)
             assert not any(label.startswith("Inner") for label in labels)
 
@@ -128,7 +131,10 @@ class TestVisualizationIntegration:
         try:
             legend = rendered.axes.get_legend()
             assert legend is not None
-            labels = [text.get_text() for text in rendered.axes.texts]
+            labels = [
+                text.get_text().strip()
+                for text in rendered.axes.texts
+            ] 
             assert "A/Vaccine/2007" in labels
             assert "A/Vaccine/2008" in labels
             path = tmp_path / "restored.png"
