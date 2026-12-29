@@ -12,9 +12,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, TypeAlias, overload
 
 from influenza_phylogeny.visualization.models import BaseRenderedTree
-from influenza_phylogeny.visualization.backends import biopython
+from influenza_phylogeny.visualization.backends import (
+    biopython,
+    ete4,
+)
 from influenza_phylogeny.visualization.backends.biopython import (
     MatplotlibRenderedTree,
+)
+from influenza_phylogeny.visualization.backends.ete4 import (
+    Ete4RenderedTree
 )
 
 
@@ -24,11 +30,11 @@ if TYPE_CHECKING:
     from influenza_phylogeny.sequences.metadata import MetadataTable
 
 
-VisualizationBackend: TypeAlias = Literal["biopython"]
+VisualizationBackend: TypeAlias = Literal["biopython", "ete4"]
 
 
 @overload
-def render( # pyright: ignore[reportInconsistentOverload] (TEMPORARY)
+def render(
     tree: Tree,
     *,
     metadata: MetadataTable | None = ...,
@@ -40,6 +46,22 @@ def render( # pyright: ignore[reportInconsistentOverload] (TEMPORARY)
     highlight_label: str | None = ...,
     default_label: str = ...,
 ) -> MatplotlibRenderedTree:
+    ...
+
+
+@overload
+def render(
+    tree: Tree,
+    *,
+    metadata: MetadataTable | None = ...,
+    backend: Literal["ete4"],
+    highlight_field: str = ...,
+    highlight_value: str = ...,
+    highlight_color: str = ...,
+    default_color: str = ...,
+    highlight_label: str | None = ...,
+    default_label: str = ...,
+) -> Ete4RenderedTree:
     ...
 
 
@@ -63,7 +85,7 @@ def render(
         Biopython phylogenetic tree to visualize.
     metadata : MetadataTable | None, optional
         Accession-keyed metadata used for terminal highlighting.
-    backend : {"biopython"}, default "biopython"
+    backend : {"biopython", "ete4"}, default "biopython"
         Visualization backend to use.
     highlight_field : str, default "vaccine_component"
         Metadata field used to select highlighted terminals.
@@ -76,10 +98,14 @@ def render(
 
     Returns
     -------
-    MatplotlibRenderedTree
-        Matplotlib-backed visualization containing the native figure
-        and axes, with display and export methods.
-
+    Returns one of the following, dependent on backend:
+        "biopython": MatplotlibRenderedTree
+            Matplotlib-backed visualization containing the native figure
+            and axes, with display and export methods.
+        "ete4": Ete4RenderedTree
+            ETE4 Smartview tree and its reusable drawing layouts, with 
+            display and export methods.
+        
     Raises
     ------
     ValueError
@@ -104,7 +130,19 @@ def render(
                 highlight_label=highlight_label,
                 default_label=default_label,
             )
+        case "ete4":
+            return ete4.render(
+                tree,
+                metadata=metadata,
+                highlight_field=highlight_field,
+                highlight_value=highlight_value,
+                highlight_color=highlight_color,
+                default_color=default_color,
+                highlight_label=highlight_label,
+                default_label=default_label,
+            )
         case _: 
             raise ValueError(
                 f"Unsupported visualization backend: {backend!r}."
             )
+

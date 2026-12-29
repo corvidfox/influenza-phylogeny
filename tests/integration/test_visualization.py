@@ -36,7 +36,14 @@ from influenza_phylogeny.phylogeny import (
     write_tree,
 )
 from influenza_phylogeny.sequences.metadata import MetadataTable
-from influenza_phylogeny.visualization import MatplotlibRenderedTree, render
+from influenza_phylogeny.visualization import (
+    render,
+    MatplotlibRenderedTree,
+    Ete4RenderedTree
+)
+
+from ete4.smartview import LegendFace, TextFace
+from ete4.smartview.faces import eval_as_str  # pyright: ignore[reportMissingTypeStubs, reportUnknownVariableType]
 
 
 def make_alignment() -> MultipleSeqAlignment:
@@ -71,8 +78,8 @@ def make_inferred_tree() -> Tree:
 class TestVisualizationIntegration:
     """Verify inference and metadata produce a reusable rendered figure."""
 
-    def test_inference_to_customized_svg(self, tmp_path: Path) -> None:
-        """Infer, annotate, render, customize, and export a protein tree."""
+    def test_inference_to_biopython_custom_svg(self, tmp_path: Path) -> None:
+        """Infer, annotate, render, customize, and export a protein tree with biopython back end."""
         tree = make_inferred_tree()
         metadata = make_metadata()
         expected_ids = list(metadata)
@@ -107,7 +114,7 @@ class TestVisualizationIntegration:
             with pytest.raises(FileExistsError):
                 rendered.write(destination)
             assert rendered.write(destination, overwrite=True) == destination
-        finally:
+        finally: 
             plt.close(rendered.figure)
 
         assert [tip.name for tip in tree.get_terminals()] == [ # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
@@ -143,3 +150,44 @@ class TestVisualizationIntegration:
         finally:
             plt.close(rendered.figure)
 
+    def test_inference_to_ete4_layout(self) -> None:
+            """Infer, annotate, and prepare an ETE4 visualization without Selenium."""
+            tree = make_inferred_tree()
+            metadata = make_metadata()
+            expected_ids = list(metadata)
+            assert validate_tree(tree, expected_ids=expected_ids) is tree
+
+            annotated = annotate_tree(tree, metadata)
+            rendered = render(annotated, metadata=metadata, backend="ete4")
+
+            assert isinstance(rendered, Ete4RenderedTree)
+            assert len(rendered.layouts) == 1
+
+            layout = rendered.layouts[0]
+            leaves = {leaf.name: leaf for leaf in rendered.tree.leaves()}
+            assert set(leaves) == set(expected_ids)
+
+            for accession, leaf in leaves.items():
+                elements = list(layout.draw_node(leaf, ()))
+                faces = [item for item in elements if isinstance(item, TextFace)]
+                assert len(faces) == 1
+                assert eval_as_str(faces[0].code, leaf) == metadata[accession]["name"]  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType, reportAttributeAccessIssue]
+
+                expected_color = (
+                    "#d55e00"
+                    if metadata[accession]["vaccine_component"] == "TRUE"
+                    else "#333333"
+                )
+                assert faces[0].style == {"fill": expected_color}  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+
+            legends = [
+                item
+                for item in layout.draw_tree(rendered.tree)
+                if isinstance(item, LegendFace)
+            ]
+            assert len(legends) == 1
+            assert legends[0].colormap == {  # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
+                "Vaccine component": "#d55e00",
+                "Other sampled strains": "#333333",
+            }
+            assert get_tree_annotations(tree) == {key: {} for key in expected_ids}
