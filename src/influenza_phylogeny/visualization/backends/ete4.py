@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, cast
+from collections.abc import Generator
+import threading
+from contextlib import contextmanager
 
 from matplotlib.colors import to_hex
 
@@ -62,6 +65,29 @@ class Ete4RenderedTree(BaseRenderedTree):
             w=1400,
             h=800
         )
+
+
+@contextmanager
+def suppress_ete4_socket_teardown() -> Generator[None]:
+    """Ignore Windows WinError 10038 from ete4's closing HTTP server thread."""
+    original_hook = threading.excepthook
+
+    def hook(args: threading.ExceptHookArgs) -> None:
+        is_socket_close_race = (
+            isinstance(args.exc_value, OSError)
+            and getattr(args.exc_value, "winerror", None) == 10038
+            and args.thread is not None
+            and "serve_forever" in args.thread.name
+        )
+        if is_socket_close_race:
+            return
+        original_hook(args)
+
+    threading.excepthook = hook
+    try:
+        yield
+    finally:
+        threading.excepthook = original_hook
 
 
 def _convert_clade(clade: Clade) -> EteTree:
