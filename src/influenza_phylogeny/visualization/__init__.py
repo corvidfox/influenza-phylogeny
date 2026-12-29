@@ -13,9 +13,16 @@ from influenza_phylogeny.visualization.backends.biopython import (
     MatplotlibRenderedTree,
 )
 
+from influenza_phylogeny.visualization.backends.ete4 import (
+    Ete4RenderedTree,
+    suppress_ete4_socket_teardown,
+)
+
 __all__ = [
     "VisualizationBackend",
     "render",
     "BaseRenderedTree",
     "MatplotlibRenderedTree",
+    "Ete4RenderedTree",
+    "suppress_ete4_socket_teardown",
 ]
