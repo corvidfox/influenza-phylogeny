@@ -59,7 +59,7 @@ def make_metadata() -> MetadataTable:
 
 def node_elements(rendered: Ete4RenderedTree, accession: str) -> list[object]:
     """Evaluate the Smartview callback without launching its web server."""
-    leaf = next(node for node in rendered.tree.leaves() if node.name == accession)
+    leaf = get_ete_leaf(rendered=rendered,accession=accession)
     return list(rendered.layouts[0].draw_node(leaf, ()))
 
 
@@ -150,11 +150,8 @@ class TestEte4Rendering:
         """Apply metadata labels and color only selected terminal branches."""
         rendered = ete4.render(make_tree(), metadata=make_metadata())
         elements = node_elements(rendered, accession)
-        leaf = next(
-            node
-            for node in rendered.tree.leaves()
-            if node.name == accession
-        )
+        leaf = get_ete_leaf(rendered=rendered, accession=accession)
+
         styles = [item for item in elements if isinstance(item, dict)] # pyright: ignore[reportUnknownVariableType]
         assert any(
             cast(dict[str, Any], style).get("hz-line", {}).get("stroke")
@@ -171,12 +168,7 @@ class TestEte4Rendering:
     def test_fallback_accession_without_metadata(self) -> None:
         """Use accession IDs when strain metadata is unavailable."""
         rendered = ete4.render(make_tree())
-
-        leaf = next(
-            node
-            for node in rendered.tree.leaves()
-            if node.name == "ACC_A"
-        )
+        leaf = get_ete_leaf(rendered=rendered, accession="ACC_A")
 
         elements = list(
             rendered.layouts[0].draw_node(leaf, ())
