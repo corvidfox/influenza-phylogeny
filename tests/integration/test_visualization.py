@@ -16,6 +16,7 @@ checking intact for the rest of this module.
 
 from copy import deepcopy
 from pathlib import Path
+from typing import cast
 
 import matplotlib
 matplotlib.use("Agg")
@@ -37,13 +38,15 @@ from influenza_phylogeny.phylogeny import (
 )
 from influenza_phylogeny.sequences.metadata import MetadataTable
 from influenza_phylogeny.visualization import (
-    render,
+    Ete4RenderedTree,
     MatplotlibRenderedTree,
-    Ete4RenderedTree
+    PlotlyRenderedTree,
+    render,
 )
 
 from ete4.smartview import LegendFace, TextFace
 from ete4.smartview.faces import eval_as_str  # pyright: ignore[reportMissingTypeStubs, reportUnknownVariableType]
+import plotly.graph_objects as go
 
 
 def make_alignment() -> MultipleSeqAlignment:
@@ -191,3 +194,57 @@ class TestVisualizationIntegration:
                 "Other sampled strains": "#333333",
             }
             assert get_tree_annotations(tree) == {key: {} for key in expected_ids}
+
+    def test_inference_to_plotly_custom_html(self, tmp_path: Path) -> None:
+            """Infer, annotate, render, customize, and export a protein tree with Plotly."""
+            tree = make_inferred_tree()
+            metadata = make_metadata()
+            expected_ids = list(metadata)
+            assert validate_tree(tree, expected_ids=expected_ids) is tree
+            original = deepcopy(tree)
+
+            annotated = annotate_tree(tree, metadata)
+            rendered = render(annotated, metadata=metadata, backend="plotly")
+
+            assert isinstance(rendered, PlotlyRenderedTree)
+            assert isinstance(rendered.figure, go.Figure)
+
+            tip_traces = { # pyright: ignore[reportUnknownVariableType]
+                trace.name: cast(go.Scatter, trace) # pyright: ignore[reportUnknownMemberType, reportAttributeAccessIssue]
+                for trace in rendered.figure.data
+                if getattr(trace, "mode", None) == "markers+text"
+            }
+            assert set(tip_traces) == {"Vaccine component", "Other sampled strains"} # pyright: ignore[reportUnknownArgumentType]
+
+            vac_trace = tip_traces["Vaccine component"]
+            other_trace = tip_traces["Other sampled strains"]
+            assert vac_trace.marker.color == "#d55e00"  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+            assert other_trace.marker.color == "#333333"  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+            assert {text.strip() for text in vac_trace.text} == {  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportOptionalIterable]
+                "A/Vaccine/2007",
+                "A/Vaccine/2008",
+            }
+            assert {text.strip() for text in other_trace.text} == {  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportOptionalIterable]
+                "A/Circulating/2007",
+                "A/Circulating/2008",
+            }
+
+            rendered.figure.update_layout(title="HA protein phylogeny | NJ + Poisson")
+            assert rendered.figure.layout.title.text == "HA protein phylogeny | NJ + Poisson"
+
+            destination = tmp_path / "figures" / "ha_protein.html"
+            assert rendered.write(destination) == destination
+            assert destination.is_file() and destination.stat().st_size > 0
+            assert "HA protein phylogeny | NJ + Poisson" in destination.read_text(
+                encoding="utf-8"
+            )
+
+            with pytest.raises(FileExistsError):
+                rendered.write(destination)
+            assert rendered.write(destination, overwrite=True) == destination
+
+            assert [tip.name for tip in tree.get_terminals()] == [  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+                tip.name for tip in original.get_terminals()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            ]
+            assert get_tree_annotations(tree) == {key: {} for key in expected_ids}
+            

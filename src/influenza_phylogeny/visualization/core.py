@@ -15,12 +15,16 @@ from influenza_phylogeny.visualization.models import BaseRenderedTree
 from influenza_phylogeny.visualization.backends import (
     biopython,
     ete4,
+    plotly
 )
 from influenza_phylogeny.visualization.backends.biopython import (
     MatplotlibRenderedTree,
 )
 from influenza_phylogeny.visualization.backends.ete4 import (
-    Ete4RenderedTree
+    Ete4RenderedTree,
+)
+from influenza_phylogeny.visualization.backends.plotly import (
+    PlotlyRenderedTree,
 )
 
 
@@ -30,7 +34,7 @@ if TYPE_CHECKING:
     from influenza_phylogeny.sequences.metadata import MetadataTable
 
 
-VisualizationBackend: TypeAlias = Literal["biopython", "ete4"]
+VisualizationBackend: TypeAlias = Literal["biopython", "ete4", "plotly"]
 
 
 @overload
@@ -64,6 +68,20 @@ def render(
 ) -> Ete4RenderedTree:
     ...
 
+@overload
+def render(
+    tree: Tree,
+    *,
+    metadata: MetadataTable | None = ...,
+    backend: Literal["plotly"],
+    highlight_field: str = ...,
+    highlight_value: str = ...,
+    highlight_color: str = ...,
+    default_color: str = ...,
+    highlight_label: str | None = ...,
+    default_label: str = ...,
+) -> PlotlyRenderedTree:
+    ...
 
 def render(
     tree: Tree,
@@ -85,7 +103,7 @@ def render(
         Biopython phylogenetic tree to visualize.
     metadata : MetadataTable | None, optional
         Accession-keyed metadata used for terminal highlighting.
-    backend : {"biopython", "ete4"}, default "biopython"
+    backend : {"biopython", "ete4", "plotly"}, default "biopython"
         Visualization backend to use.
     highlight_field : str, default "vaccine_component"
         Metadata field used to select highlighted terminals.
@@ -105,7 +123,9 @@ def render(
         "ete4": Ete4RenderedTree
             ETE4 Smartview tree and its reusable drawing layouts, with 
             display and export methods.
-        
+        "plotly": PlotlyRenderedTree
+            Plotly phylogenetic tree figure with display and export methods.
+            
     Raises
     ------
     ValueError
@@ -132,6 +152,17 @@ def render(
             )
         case "ete4":
             return ete4.render(
+                tree,
+                metadata=metadata,
+                highlight_field=highlight_field,
+                highlight_value=highlight_value,
+                highlight_color=highlight_color,
+                default_color=default_color,
+                highlight_label=highlight_label,
+                default_label=default_label,
+            )
+        case "plotly":
+            return plotly.render(
                 tree,
                 metadata=metadata,
                 highlight_field=highlight_field,

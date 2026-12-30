@@ -18,6 +18,10 @@ from influenza_phylogeny.visualization.backends.ete4 import (
     suppress_ete4_socket_teardown,
 )
 
+from influenza_phylogeny.visualization.backends.plotly import (
+    PlotlyRenderedTree,
+)
+
 __all__ = [
     "VisualizationBackend",
     "render",
@@ -25,4 +29,5 @@ __all__ = [
     "MatplotlibRenderedTree",
     "Ete4RenderedTree",
     "suppress_ete4_socket_teardown",
+    "PlotlyRenderedTree",
 ]
