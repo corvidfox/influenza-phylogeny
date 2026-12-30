@@ -12,7 +12,7 @@ from typing import cast
 
 import pytest
 from Bio.Align import MultipleSeqAlignment
-from Bio.Phylo.TreeConstruction import DistanceMatrix
+from Bio.Phylo.TreeConstruction import DistanceMatrix, DistanceCalculator
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
@@ -190,11 +190,15 @@ class TestGapHandling:
         alignment = make_alignment("ACGT", "ACGA")
         before = deepcopy([(r.id, str(r.seq)) for r in records(alignment)])
         calculate_distances(alignment, model="jc69")
-        assert [(r.id, str(r.seq)) for r in records(alignment)] == before
+        assert [(r.id, str(r.seq)) for r in records(alignment)] == before 
 
 
 class TestTN93Reference:
     """Compare TN93 calculations against the CDC implementation."""
+
+class TestReferenceCrossChecks:
+    """Cross-check distance models against independent reference implementations."""
+
 
     def test_tn93_matches_cdc_reference(self) -> None:
         """Compare TN93 calculations against the CDC implementation."""
@@ -238,3 +242,62 @@ class TestTN93Reference:
             reference_distance,
             abs=1e-6,
         )
+
+    def test_identity_matches_biopython(self) -> None:
+        """Match Biopython's DistanceCalculator('identity') on gap-free sequences."""
+        alignment = make_alignment("ACGTACGT", "AGGTACGA", "ACGTACGA")
+        our_matrix = calculate_distances(
+            alignment,
+            model="identity",
+            sequence_type="nucleotide",
+            gap_policy="error",
+        )
+        bio_matrix = DistanceCalculator("identity").get_distance(alignment)  # pyright: ignore[reportUnknownMemberType]
+
+        for i in range(3):
+            for j in range(i + 1, 3):
+                pair = (f"SEQ_{i}", f"SEQ_{j}")
+                assert our_matrix[pair] == pytest.approx(bio_matrix[pair])  # pyright: ignore[reportUnknownArgumentType]
+
+    def test_jc69_and_k80_match_skbio(self) -> None:
+            """Match scikit-bio evolutionary distances on a gap-free alignment."""
+            skbio = pytest.importorskip("skbio")
+            from skbio.sequence.distance import jc69 as skbio_jc69  # pyright: ignore[reportUnknownVariableType, reportMissingTypeStubs]
+            from skbio.sequence.distance import k2p as skbio_k2p  # pyright: ignore[reportUnknownVariableType, reportAttributeAccessIssue, reportMissingTypeStubs]
+
+            seq_a = "ACGTACGTACGT"
+            seq_b = "ACATAGGTACGA"  # transitions + transversions
+            alignment = make_alignment(seq_a, seq_b)
+
+            sk_a = skbio.DNA(seq_a)
+            sk_b = skbio.DNA(seq_b)
+
+            our_jc69 = calculate_distances(alignment, model="jc69")["SEQ_0", "SEQ_1"] # pyright: ignore[reportUnknownVariableType]
+            our_k80 = calculate_distances(alignment, model="k80")["SEQ_0", "SEQ_1"] # pyright: ignore[reportUnknownVariableType]
+
+            assert our_jc69 == pytest.approx(skbio_jc69(sk_a, sk_b), abs=1e-6)
+            assert our_k80 == pytest.approx(skbio_k2p(sk_a, sk_b), abs=1e-6)
+
+    def test_k80_mixed_transitions_and_transversions(self) -> None:
+        """Verify K80 closed-form formula when both P and Q are nonzero."""
+        # 12 sites: 1 transition (G->A at pos 2), 1 transversion (T->G at pos 7)
+        alignment = make_alignment("ACGTACGTACGT", "ACATACGGACGT")
+        p = 1 / 12
+        q = 1 / 12
+        expected = -0.5 * log(1.0 - 2.0 * p - q) - 0.25 * log(1.0 - 2.0 * q)
+
+        matrix = calculate_distances(alignment, model="k80")
+        assert matrix["SEQ_0", "SEQ_1"] == pytest.approx(expected)
+
+    def test_poisson_multiple_substitutions(self) -> None:
+        """Verify Poisson closed-form formula across multiple mismatches."""
+        # 10 sites, 3 mismatches -> p = 0.3
+        alignment = make_alignment("ACDEFGHIKL", "ACDEFGHAAA")
+        expected = -log(1.0 - 3 / 10)
+
+        matrix = calculate_distances(
+            alignment,
+            model="poisson",
+            sequence_type="protein",
+        )
+        assert matrix["SEQ_0", "SEQ_1"] == pytest.approx(expected)
