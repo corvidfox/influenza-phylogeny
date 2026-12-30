@@ -3,7 +3,7 @@
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/github/license/corvidfox/influenza-phylogeny)
 ![Typing](https://img.shields.io/badge/typing-Pyright%20strict-brightgreen)
-![Tests](https://img.shields.io/badge/tests-pytest-informational)
+![Tests](https://github.com/corvidfox/influenza-phylogeny/actions/workflows/tests.yml/badge.svg)
 
 A modular, strictly typed Python package for end-to-end influenza phylogenetic analysis—from accession curation and sequence retrieval through multi-backend alignment, evolutionary distance calculation, Neighbor-Joining tree inference, metadata annotation, Newick I/O, and multi-backend visualization.
 
