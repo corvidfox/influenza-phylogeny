@@ -8,6 +8,7 @@ alignment, and returns a standardized Biopython alignment.
 
 Mote: FAMSA is a protein-only alignment algorithm
 """
+from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal

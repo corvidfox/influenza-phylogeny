@@ -8,6 +8,7 @@ protein alignment, and returns a standardized Biopython alignment.
 
 Mote: As of 2026-12-22, pyMUSCLE5 only facilitates protein alignment.
 """
+from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Literal
