@@ -84,13 +84,15 @@ def align_sequences(
 
     _validate_input_sequences(sequences)
 
+    valid_nuc_backends = "`, `".join(get_args(NUCLEOTIDE_BACKENDS))
+
     match backend:
         case "pymuscle5":
             if sequence_type != "protein":
                 raise ValueError(
                     f"The `{backend}` backend supports protein alignment only. "
                     "Use a configured nucleotide alignment backend: "
-                    f"`{"`, `".join(get_args(NUCLEOTIDE_BACKENDS))}`."
+                    f"`{valid_nuc_backends}`."
                 )
             
             from .backends.pymuscle5 import align
@@ -99,7 +101,7 @@ def align_sequences(
                 raise ValueError(
                     f"The `{backend}` backend supports protein alignment only. "
                     "Use a configured nucleotide alignment backend: "
-                    f"`{"`, `".join(get_args(NUCLEOTIDE_BACKENDS))}`."
+                    f"`{valid_nuc_backends}`."
                 )
             
             from .backends.pyfamsa import align
