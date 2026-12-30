@@ -6,15 +6,18 @@ build-backend = "setuptools.build_meta"
 name = "influenza-phylogeny"
 version = "0.1.0"
 description = "A Python workflow for influenza sequence alignment and phylogenetic analysis."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "biopython",
+    "numpy",
+    "matplotlib",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "pytest",
-]
+ete4 = ["ete4", "selenium"]
+plotly = ["plotly", "kaleido"]
+dev = ["pytest", "plotly-stubs"]
+all = ["influenza-phylogeny[ete4,plotly]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
