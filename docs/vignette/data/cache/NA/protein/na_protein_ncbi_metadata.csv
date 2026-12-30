@@ -1,0 +1,8 @@
+accession,collection_date,country,description,host,isolate,isolation_source,name,organism,strain,taxonomy_id
+ABU99068.1,21-Aug-2006,Solomon Islands,"neuraminidase, partial [Influenza A virus (A/Solomon Islands/3/2006(H1N1))]",Homo sapiens,,,A/Solomon Islands/3/2006,Influenza A virus (A/Solomon Islands/3/2006(H1N1)),A/Solomon Islands/3/2006,464623
+AHG96686.1,,,neuraminidase [Influenza A virus (A/Brisbane/59/2007(H1N1))],Homo sapiens,,,A/Brisbane/59/2007,Influenza A virus (A/Brisbane/59/2007(H1N1)),A/Brisbane/59/2007,504904
+AHG97058.1,,,neuraminidase [Influenza A virus (A/Wisconsin/67/2005(H3N2))],,,,A/Wisconsin/67/2005,Influenza A virus (A/Wisconsin/67/2005(H3N2)),A/Wisconsin/67/2005,393902
+AIW60716.1,2007,Australia,neuraminidase [Influenza A virus (A/Brisbane/10/2007(H3N2))],Homo sapiens,,,A/Brisbane/10/2007,Influenza A virus (A/Brisbane/10/2007(H3N2)),A/Brisbane/10/2007,476294
+ACA33351.1,01-Nov-2006,USA,neuraminidase [Influenza B virus (B/Florida/4/2006)],Homo sapiens,2007700596,,B/Florida/4/2006,Influenza B virus (B/Florida/4/2006),B/Florida/4/2006,461739
+ABP52021.1,23-Feb-2005,USA: Ohio,neuraminidase [Influenza B virus (B/Ohio/1/2005)],Homo sapiens,,,B/Ohio/1/2005,Influenza B virus (B/Ohio/1/2005),B/Ohio/1/2005,430429
+ABQ10065.1,06-Dec-2004,Malaysia,neuraminidase [Influenza B virus (B/Malaysia/2506/2004 (egg passaged))],Homo sapiens,,,B/Malaysia/2506/2004 (egg passaged),Influenza B virus (B/Malaysia/2506/2004 (egg passaged)),B/Malaysia/2506/2004 (egg passaged),438077
